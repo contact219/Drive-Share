@@ -94,7 +94,7 @@ export default function Home() {
             <div>
               <h3 className="font-bold text-base text-white">Secure Payments</h3>
               <p className="mt-1 text-xs text-slate-400 leading-relaxed">
-                Transactions are securely processed using Stripe. Your financial data stays encrypted, and hosts are paid automatically.
+                Transactions are securely processed through PayPal. Your financial data stays encrypted, and hosts are paid automatically.
               </p>
             </div>
           </div>
