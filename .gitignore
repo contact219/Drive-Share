@@ -42,3 +42,6 @@ yarn-error.*
 # Private uploads (trip photos, ID documents)
 uploads/inspections/
 uploads/documents/
+
+# Two-step login recovery codes (never commit these)
+*recovery-codes*.txt
