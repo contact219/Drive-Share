@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import ClientApp from "./ClientApp";
-import { SITE_URL, apiGet, type CityMeta } from "../../lib/site";
+import { SITE_URL, apiFetch, type CityMeta } from "../../lib/site";
 
 type Params = { params: { slug?: string[] } };
 
@@ -9,7 +9,7 @@ const citySlugOf = (slug?: string[]) => (slug?.[0] === "cars" && slug[1] === "in
 // Always fetched fresh: a renamed or removed service area must not keep its old
 // name on its page. Next memoizes this within one request, so the metadata and
 // the page share a single API call.
-const getCity = (slug: string) => apiGet<CityMeta>(`/cities/${encodeURIComponent(slug)}`, 0);
+const getCity = (slug: string) => apiFetch<CityMeta>(`/cities/${encodeURIComponent(slug)}`, 0);
 
 // The admin console installs as its own app ("Rush Admin") with its own icon and start page.
 // City pages get their own title, description and canonical URL for search engines.
@@ -28,9 +28,11 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 
   const slug = citySlugOf(params.slug);
   if (slug) {
-    const c = await getCity(slug);
+    const { data: c, status } = await getCity(slug);
     // A city that no longer exists (renamed, removed or mistyped): keep it out of search results.
-    if (!c) return { ...base, robots: { index: false, follow: true } };
+    // Only on a real 404: if the API is down or erroring, don't tell search engines to drop the page.
+    if (status === 404) return { ...base, robots: { index: false, follow: true } };
+    if (!c) return base;
     const title = `Car rental in ${c.city}, ${c.stateCode} from local hosts | Rush`;
     const description = `Rent ${c.carCount > 0 ? `${c.carCount} cars` : "cars"} from trusted local hosts in ${c.city}, ${c.state}${c.fromDaily ? `, from $${Math.round(Number(c.fromDaily))}/day` : ""}. Hourly or daily, insurance options, free cancellation before pickup.`;
     return {
@@ -47,7 +49,7 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 
 export default async function CatchAllPage({ params }: Params) {
   const slug = citySlugOf(params.slug);
-  const c = slug ? await getCity(slug) : null;
+  const c = slug ? (await getCity(slug)).data : null;
   return (
     <>
       {c && (
