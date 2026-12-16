@@ -6,6 +6,11 @@ type Params = { params: { slug?: string[] } };
 
 const citySlugOf = (slug?: string[]) => (slug?.[0] === "cars" && slug[1] === "in" && slug[2] ? slug[2] : null);
 
+// Always fetched fresh: a renamed or removed service area must not keep its old
+// name on its page. Next memoizes this within one request, so the metadata and
+// the page share a single API call.
+const getCity = (slug: string) => apiGet<CityMeta>(`/cities/${encodeURIComponent(slug)}`, 0);
+
 // The admin console installs as its own app ("Rush Admin") with its own icon and start page.
 // City pages get their own title, description and canonical URL for search engines.
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
@@ -23,16 +28,16 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 
   const slug = citySlugOf(params.slug);
   if (slug) {
-    const c = await apiGet<CityMeta>(`/cities/${slug}`);
-    if (c) {
-      const title = `Car rental in ${c.city}, ${c.stateCode} from local hosts | Rush`;
-      const description = `Rent ${c.carCount > 0 ? `${c.carCount} cars` : "cars"} from trusted local hosts in ${c.city}, ${c.state}${c.fromDaily ? `, from $${Math.round(Number(c.fromDaily))}/day` : ""}. Hourly or daily, insurance options, free cancellation before pickup.`;
-      return {
-        ...base, title, description,
-        alternates: { canonical: `/cars/in/${c.slug}` },
-        openGraph: { title, description, url: `/cars/in/${c.slug}`, siteName: "Rush", type: "website" },
-      };
-    }
+    const c = await getCity(slug);
+    // A city that no longer exists (renamed, removed or mistyped): keep it out of search results.
+    if (!c) return { ...base, robots: { index: false, follow: true } };
+    const title = `Car rental in ${c.city}, ${c.stateCode} from local hosts | Rush`;
+    const description = `Rent ${c.carCount > 0 ? `${c.carCount} cars` : "cars"} from trusted local hosts in ${c.city}, ${c.state}${c.fromDaily ? `, from $${Math.round(Number(c.fromDaily))}/day` : ""}. Hourly or daily, insurance options, free cancellation before pickup.`;
+    return {
+      ...base, title, description,
+      alternates: { canonical: `/cars/in/${c.slug}` },
+      openGraph: { title, description, url: `/cars/in/${c.slug}`, siteName: "Rush", type: "website" },
+    };
   }
   if (params.slug?.[0] === "locations") {
     return { ...base, title: "Rush locations: cities where you can rent cars", description: "Every city where you can rent a car from a local host on Rush.", alternates: { canonical: "/locations" } };
@@ -42,7 +47,7 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 
 export default async function CatchAllPage({ params }: Params) {
   const slug = citySlugOf(params.slug);
-  const c = slug ? await apiGet<CityMeta>(`/cities/${slug}`) : null;
+  const c = slug ? await getCity(slug) : null;
   return (
     <>
       {c && (
