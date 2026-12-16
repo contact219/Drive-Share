@@ -13,6 +13,24 @@ const CATEGORIES = [
   { type: "electric", label: "Electric", icon: Zap, fuel: true },
 ];
 
+// Light streaks for the hero photo: % from the top, % width, seconds per pass,
+// start delay, strength, colour and thickness. High ones cross the sky (dark,
+// so they show against it), low ones the trees and road (light, faster).
+const STREAKS = [
+  { top: 10, w: 35, d: 1.5, delay: 0, o: 0.8, tone: "dark" },
+  { top: 18, w: 50, d: 1.2, delay: 0.7, o: 0.7, tone: "dark" },
+  { top: 26, w: 30, d: 1.0, delay: 0.3, o: 0.8, tone: "dark" },
+  { top: 33, w: 45, d: 0.9, delay: 1.0, o: 0.7, tone: "dark" },
+  { top: 41, w: 55, d: 0.8, delay: 0.5, o: 0.8 },
+  { top: 47, w: 35, d: 0.75, delay: 0.15, o: 0.8, tone: "warm" },
+  { top: 57, w: 40, d: 0.65, delay: 0.85, o: 0.85 },
+  { top: 66, w: 55, d: 0.55, delay: 0.4, o: 0.9, h: 3 },
+  { top: 73, w: 60, d: 0.5, delay: 1.1, o: 0.9, h: 3 },
+  { top: 80, w: 45, d: 0.45, delay: 0.2, o: 0.95, tone: "warm", h: 3 },
+  { top: 87, w: 70, d: 0.42, delay: 0.65, o: 0.95, h: 3 },
+  { top: 94, w: 55, d: 0.38, delay: 0.95, o: 1, h: 3 },
+];
+
 export default function Home() {
   const { data: vehicles = [], isLoading } = useQuery({ queryKey: ["vehicles"], queryFn: () => fetchVehicles() });
   const featured = vehicles.slice(0, 6);
@@ -45,11 +63,23 @@ export default function Home() {
 
           <div className="relative hidden lg:block">
             <div className="animate-floaty panel overflow-hidden p-2 shadow-card">
-              <img
-                src="https://images.unsplash.com/photo-1503376780353-7e6692767b70?w=900&q=70"
-                alt="Featured car"
-                className="h-[420px] w-full rounded-2xl object-cover"
-              />
+              <div className="hero-drive h-[420px]">
+                <img
+                  src="https://images.unsplash.com/photo-1503376780353-7e6692767b70?w=900&q=70"
+                  alt="Featured car"
+                  className="h-full w-full object-cover"
+                />
+                <div className="speed-haze" />
+                <div className="streaks" aria-hidden="true">
+                  {STREAKS.map((s, i) => (
+                    <span
+                      key={i}
+                      className={`streak${s.tone ? ` ${s.tone}` : ""}`}
+                      style={{ top: `${s.top}%`, width: `${s.w}%`, ["--o" as string]: s.o, ["--d" as string]: `${s.d}s`, ["--delay" as string]: `${s.delay}s`, ["--h" as string]: `${s.h ?? 2}px` }}
+                    />
+                  ))}
+                </div>
+              </div>
               <div className="absolute bottom-6 left-6 right-6 panel flex items-center justify-between bg-ink-900/80 p-4 backdrop-blur">
                 <div>
                   <div className="text-xs text-slate-400">Trending now</div>
