@@ -21,7 +21,7 @@ import {
   type PasswordResetToken, type InsertPasswordResetToken,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, desc, and, gte, lte, or, sql } from "drizzle-orm";
+import { eq, desc, and, gte, lte, or, sql, notInArray } from "drizzle-orm";
 
 export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
@@ -480,6 +480,25 @@ export class DatabaseStorage implements IStorage {
     return payout || undefined;
   }
 
+  /**
+   * Money actually taken per trip: completed (captured, not refunded) payments,
+   * leaving out trips that were cancelled, declined or expired. This is the one
+   * definition of "gross bookings", so unpaid or cancelled bookings never count.
+   */
+  async paidAmountByTrip(): Promise<Map<string, number>> {
+    const rows = await db
+      .select({ tripId: payments.tripId, amount: payments.amount })
+      .from(payments)
+      .innerJoin(trips, eq(trips.id, payments.tripId))
+      .where(and(
+        eq(payments.status, "completed"),
+        notInArray(trips.status, ["cancelled", "declined", "expired"]),
+      ));
+    const paid = new Map<string, number>();
+    for (const r of rows) paid.set(r.tripId, (paid.get(r.tripId) ?? 0) + parseFloat(r.amount || "0"));
+    return paid;
+  }
+
   async getAnalytics(): Promise<{
     totalRevenue: number;
     totalTrips: number;
@@ -498,7 +517,8 @@ export class DatabaseStorage implements IStorage {
     const pendingVerifs = await this.getPendingVerifications();
     const owners = await db.select().from(ownerProfiles);
     
-    const totalRevenue = allTrips.reduce((sum, t) => sum + parseFloat(t.totalCost || "0"), 0);
+    const paid = await this.paidAmountByTrip();
+    const totalRevenue = Array.from(paid.values()).reduce((sum, n) => sum + n, 0);
     const platformFees = allPayments.reduce((sum, p) => sum + parseFloat(p.platformFee || "0"), 0);
     
     const tripsByStatus = [
@@ -512,7 +532,7 @@ export class DatabaseStorage implements IStorage {
     const monthMap = new Map<string, number>();
     allTrips.forEach(trip => {
       const month = new Date(trip.createdAt!).toISOString().slice(0, 7);
-      monthMap.set(month, (monthMap.get(month) || 0) + parseFloat(trip.totalCost || "0"));
+      monthMap.set(month, (monthMap.get(month) || 0) + (paid.get(trip.id) ?? 0));
     });
     monthMap.forEach((revenue, month) => {
       revenueByMonth.push({ month, revenue });
@@ -523,7 +543,7 @@ export class DatabaseStorage implements IStorage {
     for (const trip of allTrips) {
       const existing = vehicleTrips.get(trip.vehicleId) || { count: 0, revenue: 0, name: "" };
       existing.count++;
-      existing.revenue += parseFloat(trip.totalCost || "0");
+      existing.revenue += paid.get(trip.id) ?? 0;
       vehicleTrips.set(trip.vehicleId, existing);
     }
     

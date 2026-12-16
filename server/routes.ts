@@ -1872,10 +1872,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const activeTrips = trips.filter((t) => t.status === "active").length;
       const upcomingTrips = trips.filter((t) => t.status === "upcoming").length;
       const completedTrips = trips.filter((t) => t.status === "completed").length;
-      const totalRevenue = trips.reduce(
-        (sum, t) => sum + parseFloat(t.totalCost || "0"),
-        0,
-      );
+      // Gross bookings: captured payments only, never unpaid or cancelled trips.
+      const paid = await storage.paidAmountByTrip();
+      const totalRevenue = Array.from(paid.values()).reduce((sum, n) => sum + n, 0);
 
       res.json({
         totalUsers: users.length,

@@ -722,7 +722,7 @@ import * as path5 from "node:path";
 // server/storage.ts
 init_schema();
 init_db();
-import { eq, desc, and, gte, lte, or, sql as sql2 } from "drizzle-orm";
+import { eq, desc, and, gte, lte, or, sql as sql2, notInArray } from "drizzle-orm";
 var DatabaseStorage = class {
   async getUser(id) {
     const [user] = await db.select().from(users).where(eq(users.id, id));
@@ -1025,12 +1025,27 @@ var DatabaseStorage = class {
     const [payout] = await db.update(payouts).set({ ...updates, updatedAt: /* @__PURE__ */ new Date() }).where(eq(payouts.id, id)).returning();
     return payout || void 0;
   }
+  /**
+   * Money actually taken per trip: completed (captured, not refunded) payments,
+   * leaving out trips that were cancelled, declined or expired. This is the one
+   * definition of "gross bookings", so unpaid or cancelled bookings never count.
+   */
+  async paidAmountByTrip() {
+    const rows2 = await db.select({ tripId: payments.tripId, amount: payments.amount }).from(payments).innerJoin(trips, eq(trips.id, payments.tripId)).where(and(
+      eq(payments.status, "completed"),
+      notInArray(trips.status, ["cancelled", "declined", "expired"])
+    ));
+    const paid = /* @__PURE__ */ new Map();
+    for (const r of rows2) paid.set(r.tripId, (paid.get(r.tripId) ?? 0) + parseFloat(r.amount || "0"));
+    return paid;
+  }
   async getAnalytics() {
     const allTrips = await this.getAllTrips();
     const allPayments = await this.getAllPayments();
     const pendingVerifs = await this.getPendingVerifications();
     const owners = await db.select().from(ownerProfiles);
-    const totalRevenue = allTrips.reduce((sum, t) => sum + parseFloat(t.totalCost || "0"), 0);
+    const paid = await this.paidAmountByTrip();
+    const totalRevenue = Array.from(paid.values()).reduce((sum, n) => sum + n, 0);
     const platformFees = allPayments.reduce((sum, p) => sum + parseFloat(p.platformFee || "0"), 0);
     const tripsByStatus = [
       { status: "upcoming", count: allTrips.filter((t) => t.status === "upcoming").length },
@@ -1042,7 +1057,7 @@ var DatabaseStorage = class {
     const monthMap = /* @__PURE__ */ new Map();
     allTrips.forEach((trip) => {
       const month = new Date(trip.createdAt).toISOString().slice(0, 7);
-      monthMap.set(month, (monthMap.get(month) || 0) + parseFloat(trip.totalCost || "0"));
+      monthMap.set(month, (monthMap.get(month) || 0) + (paid.get(trip.id) ?? 0));
     });
     monthMap.forEach((revenue, month) => {
       revenueByMonth.push({ month, revenue });
@@ -1052,7 +1067,7 @@ var DatabaseStorage = class {
     for (const trip of allTrips) {
       const existing = vehicleTrips.get(trip.vehicleId) || { count: 0, revenue: 0, name: "" };
       existing.count++;
-      existing.revenue += parseFloat(trip.totalCost || "0");
+      existing.revenue += paid.get(trip.id) ?? 0;
       vehicleTrips.set(trip.vehicleId, existing);
     }
     const allVehicles = await this.getAllVehicles();
@@ -1707,7 +1722,7 @@ init_schema();
 // server/pricing.ts
 init_db();
 init_schema();
-import { and as and2, eq as eq2, inArray, notInArray, sql as sql6 } from "drizzle-orm";
+import { and as and2, eq as eq2, inArray, notInArray as notInArray2, sql as sql6 } from "drizzle-orm";
 
 // server/platform.ts
 init_db();
@@ -2068,7 +2083,7 @@ async function creditBalance(userId) {
   return round2(Number(row?.total ?? 0));
 }
 async function liveTripCount(userId) {
-  const [row] = await db.select({ n: sql6`count(*)::int` }).from(trips).where(and2(eq2(trips.userId, userId), notInArray(trips.status, [...DEAD_STATUSES, "awaiting_payment"])));
+  const [row] = await db.select({ n: sql6`count(*)::int` }).from(trips).where(and2(eq2(trips.userId, userId), notInArray2(trips.status, [...DEAD_STATUSES, "awaiting_payment"])));
   return row?.n ?? 0;
 }
 async function evaluatePromo(rawCode, userId, baseCost, excludeTripId) {
@@ -2083,7 +2098,7 @@ async function evaluatePromo(rawCode, userId, baseCost, excludeTripId) {
   }
   const used = and2(
     eq2(trips.promoCode, code),
-    notInArray(trips.status, DEAD_STATUSES),
+    notInArray2(trips.status, DEAD_STATUSES),
     excludeTripId ? sql6`${trips.id} <> ${excludeTripId}` : sql6`true`
   );
   if (promo.maxRedemptions != null) {
@@ -2909,7 +2924,7 @@ init_db();
 init_schema();
 import * as crypto4 from "node:crypto";
 import { z as z2 } from "zod";
-import { and as and7, desc as desc3, eq as eq10, ilike, notInArray as notInArray2, sql as sql9 } from "drizzle-orm";
+import { and as and7, desc as desc3, eq as eq10, ilike, notInArray as notInArray3, sql as sql9 } from "drizzle-orm";
 
 // server/inspections.ts
 init_db();
@@ -3573,7 +3588,7 @@ async function promoUsage(code) {
   const [r] = await db.select({
     n: sql9`count(*)::int`,
     discount: sql9`COALESCE(SUM(${trips.discountAmount}), 0)`
-  }).from(trips).where(and7(eq10(trips.promoCode, code), notInArray2(trips.status, [...DEAD_STATUSES, "awaiting_payment"])));
+  }).from(trips).where(and7(eq10(trips.promoCode, code), notInArray3(trips.status, [...DEAD_STATUSES, "awaiting_payment"])));
   return { redemptions: r?.n ?? 0, discountGiven: Number(r?.discount ?? 0).toFixed(2) };
 }
 function registerFeatureRoutes(app2) {
@@ -6027,10 +6042,8 @@ async function registerRoutes(app2) {
       const activeTrips = trips2.filter((t) => t.status === "active").length;
       const upcomingTrips = trips2.filter((t) => t.status === "upcoming").length;
       const completedTrips = trips2.filter((t) => t.status === "completed").length;
-      const totalRevenue = trips2.reduce(
-        (sum, t) => sum + parseFloat(t.totalCost || "0"),
-        0
-      );
+      const paid = await storage.paidAmountByTrip();
+      const totalRevenue = Array.from(paid.values()).reduce((sum, n) => sum + n, 0);
       res.json({
         totalUsers: users2.length,
         totalVehicles: vehicles2.length,
