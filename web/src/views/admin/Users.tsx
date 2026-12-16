@@ -3,8 +3,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, ShieldCheck, Trash2, KeyRound, Wallet, BadgeCheck, ShieldOff, Users as UsersIcon } from "lucide-react";
 import {
   adminGetUsers, adminCreateUser, adminUpdateUser, adminResetPassword, adminDeleteUser,
-  adminGetMe, adminSetRole, adminResetUserMfa, adminGetUserCredits, adminAdjustCredit, adminSetIdentity,
-  AdminUser, AdminRole,
+  adminUserDeletePreview, adminGetMe, adminSetRole, adminResetUserMfa, adminGetUserCredits, adminAdjustCredit, adminSetIdentity,
+  AdminUser, AdminRole, UserDeletePreview,
 } from "../../lib/api";
 import {
   PageHeader, Card, Button, Pill, SearchInput, Field, inputClass, Modal, Drawer, Spinner, EmptyState,
@@ -21,6 +21,7 @@ export default function AdminUsersPage() {
   const [filter, setFilter] = useState<"all" | "admins" | "hosts">("all");
   const [showCreate, setShowCreate] = useState(false);
   const [open, setOpen] = useState<AdminUser | null>(null);
+  const [deleting, setDeleting] = useState<AdminUser | null>(null);
 
   const { data: me } = useQuery({ queryKey: ["admin-me"], queryFn: adminGetMe });
   const { data: users = [], isLoading, error } = useQuery({ queryKey: ["admin-users"], queryFn: adminGetUsers });
@@ -31,12 +32,6 @@ export default function AdminUsersPage() {
   const filtered = users
     .filter((u) => filter === "all" || (filter === "admins" ? u.isAdmin : u.isOwner))
     .filter((u) => u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q));
-
-  const del = useMutation({
-    mutationFn: (id: string) => adminDeleteUser(id),
-    onSuccess: () => { refresh(); toast("User deleted"); setOpen(null); },
-    onError: (e) => toast(errMsg(e), "error"),
-  });
 
   return (
     <div>
@@ -106,9 +101,14 @@ export default function AdminUsersPage() {
           roles={me?.roles}
           onClose={() => setOpen(null)}
           onChanged={refresh}
-          onDelete={async (u) => {
-            if (await confirm({ title: `Delete ${u.name}?`, body: "Their account, trips history links and saved cars are removed. This can't be undone.", confirmLabel: "Delete", danger: true })) del.mutate(u.id);
-          }}
+          onDelete={(u) => setDeleting(u)}
+        />
+      )}
+      {deleting && (
+        <DeleteUserModal
+          user={deleting}
+          onClose={() => setDeleting(null)}
+          onDeleted={(msg) => { refresh(); qc.invalidateQueries(); toast(msg); setDeleting(null); setOpen(null); }}
         />
       )}
     </div>
@@ -140,6 +140,72 @@ function CreateUser({ onClose, onCreated }: { onClose: () => void; onCreated: ()
     </Modal>
   );
 }
+
+/** Shows what else a delete would remove; deleting with records needs the email typed in. */
+function DeleteUserModal({ user: u, onClose, onDeleted }: { user: AdminUser; onClose: () => void; onDeleted: (msg: string) => void }) {
+  const { data: p, isLoading, error } = useQuery({ queryKey: ["admin-user-delete-preview", u.id], queryFn: () => adminUserDeletePreview(u.id) });
+  const [typed, setTyped] = useState("");
+  const del = useMutation({
+    mutationFn: () => adminDeleteUser(u.id, p?.hasRecords ? typed.trim() : undefined),
+    onSuccess: (r) => onDeleted(r.trips || r.listings
+      ? `Deleted ${u.name} with ${plural(r.trips ?? 0, "trip")} and ${plural(r.listings ?? 0, "listing")}`
+      : `Deleted ${u.name}`),
+  });
+  const blocked = !!p && p.paypalPayments > 0;
+  const confirmed = !p?.hasRecords || typed.trim().toLowerCase() === u.email.toLowerCase();
+
+  return (
+    <Modal title={`Delete ${u.name}?`} onClose={onClose} footer={<>
+      <Button variant="ghost" onClick={onClose}>Cancel</Button>
+      {p && !blocked && (
+        <Button variant="danger" icon={Trash2} disabled={!confirmed || del.isPending} onClick={() => del.mutate()}>
+          {del.isPending ? "Deleting…" : p.hasRecords ? "Delete user and records" : "Delete user"}
+        </Button>
+      )}
+    </>}>
+      {isLoading ? <div className="flex justify-center py-8"><Spinner /></div>
+        : error ? <ErrorBanner error={error} />
+        : p && blocked ? (
+          <p className="text-sm text-slate-300">
+            {u.email} has {plural(p.paypalPayments, "trip")} paid through PayPal. Those payment records are kept for
+            accounting, so this account can't be deleted.
+          </p>
+        ) : p && !p.hasRecords ? (
+          <p className="text-sm text-slate-300">{u.email} has no trips or other records. Their account is removed. This can't be undone.</p>
+        ) : p && (
+          <div className="space-y-4 text-sm text-slate-300">
+            <p>{u.email} has records linked to their account. Deleting them removes all of this too:</p>
+            <ul className="space-y-1.5 rounded-xl border border-white/10 bg-white/[0.03] p-4">
+              {([
+                [p.trips, "trip", p.tripsOnTheirCars ? `(${p.tripsOnTheirCars} by other renters on their cars)` : ""],
+                [p.listings, "car listing", ""],
+                [p.payments, "payment record", ""],
+                [p.claims, "damage claim", ""],
+                [p.conversations, "conversation", ""],
+                [p.reviews, "review", ""],
+                [p.documents, "uploaded document", ""],
+                [p.favorites, "saved car", ""],
+                [p.hostProfile ? 1 : 0, "host profile", ""],
+                [p.other, "other linked record", "insurance, push tokens, reset links"],
+              ] as [number, string, string][]).filter(([n]) => n > 0).map(([n, label, note]) => (
+                <li key={label} className="flex justify-between gap-3">
+                  <span>{plural(n, label)}</span><span className="text-xs text-slate-500">{note}</span>
+                </li>
+              ))}
+              <li className="text-xs text-slate-500">Plus their notifications and credit history.</li>
+            </ul>
+            <p className="text-rose-300">This can't be undone. Use it for sample or test accounts.</p>
+            <Field label={`Type ${u.email} to confirm`}>
+              <input className={inputClass} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} />
+            </Field>
+          </div>
+        )}
+      {del.error && <div className="mt-3"><ErrorBanner error={del.error} /></div>}
+    </Modal>
+  );
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 function UserDrawer({ user: u, isSuper, meId, canCredit, roles, onClose, onChanged, onDelete }: {
   user: AdminUser; isSuper: boolean; meId?: string; canCredit: boolean;

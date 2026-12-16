@@ -716,8 +716,8 @@ import rateLimit from "express-rate-limit";
 // server/routes.ts
 import { createServer } from "node:http";
 import * as crypto6 from "node:crypto";
-import * as fs4 from "node:fs";
-import * as path4 from "node:path";
+import * as fs5 from "node:fs";
+import * as path5 from "node:path";
 
 // server/storage.ts
 init_schema();
@@ -1141,15 +1141,15 @@ var DatabaseStorage = class {
   }
   async getUnreadMessageCount(userId) {
     const convs = await this.getConversationsByUser(userId);
-    let count = 0;
+    let count2 = 0;
     for (const conv of convs) {
       if (conv.participant1Id === userId) {
-        count += conv.participant1Unread || 0;
+        count2 += conv.participant1Unread || 0;
       } else {
-        count += conv.participant2Unread || 0;
+        count2 += conv.participant2Unread || 0;
       }
     }
-    return count;
+    return count2;
   }
   async createPasswordResetToken(userId, token, expiresAt) {
     const [result] = await db.insert(passwordResetTokens).values({ userId, token, expiresAt }).returning();
@@ -1720,8 +1720,8 @@ import { sql as sql5 } from "drizzle-orm";
 init_db();
 import { sql as sql4 } from "drizzle-orm";
 async function once(flag, run) {
-  const rows = await db.execute(sql4`SELECT 1 FROM platform_settings WHERE key = ${"migration:" + flag}`);
-  if (rows.rows?.length) return;
+  const rows2 = await db.execute(sql4`SELECT 1 FROM platform_settings WHERE key = ${"migration:" + flag}`);
+  if (rows2.rows?.length) return;
   await run();
   await db.execute(sql4`INSERT INTO platform_settings (key, value, updated_by) VALUES (${"migration:" + flag}, 'true'::jsonb, 'migration') ON CONFLICT (key) DO NOTHING`);
   console.log(`Migration applied: ${flag}`);
@@ -1898,9 +1898,9 @@ function validateSettings(input) {
   return { values };
 }
 async function loadSettings() {
-  const rows = await db.select().from(platformSettings);
+  const rows2 = await db.select().from(platformSettings);
   const next = { ...DEFAULT_SETTINGS };
-  for (const row of rows) {
+  for (const row of rows2) {
     if (row.key in DEFAULT_SETTINGS) next[row.key] = row.value;
   }
   cache = next;
@@ -1925,8 +1925,8 @@ function publicSettings(s = cache) {
   };
 }
 async function getInternal(key) {
-  const rows = await db.execute(sql5`SELECT value FROM platform_settings WHERE key = ${"internal:" + key}`);
-  return rows.rows?.[0]?.value;
+  const rows2 = await db.execute(sql5`SELECT value FROM platform_settings WHERE key = ${"internal:" + key}`);
+  return rows2.rows?.[0]?.value;
 }
 async function setInternal(key, value) {
   await db.insert(platformSettings).values({ key: "internal:" + key, value, updatedBy: "system" }).onConflictDoUpdate({ target: platformSettings.key, set: { value, updatedAt: /* @__PURE__ */ new Date() } });
@@ -2159,13 +2159,13 @@ async function buildQuote(input, opts = {}) {
   };
 }
 async function isVehicleFree(vehicleId, start, end, excludeTripId) {
-  const rows = await db.select({ id: trips.id }).from(trips).where(and2(
+  const rows2 = await db.select({ id: trips.id }).from(trips).where(and2(
     eq2(trips.vehicleId, vehicleId),
     inArray(trips.status, ["awaiting_payment", "pending", "upcoming", "confirmed", "active"]),
     sql6`${trips.startDate} < ${end} AND ${trips.endDate} > ${start}`,
     excludeTripId ? sql6`${trips.id} <> ${excludeTripId}` : sql6`true`
   )).limit(1);
-  return rows.length === 0;
+  return rows2.length === 0;
 }
 function hostPayoutFor(trip) {
   const base = Number(trip.baseCost ?? trip.totalCost);
@@ -2637,10 +2637,10 @@ var RULES2 = [
   { re: /^\/api\/admin\/support(\/|$)/, read: ["support", "operations"], write: ["support", "operations"] },
   { re: /^\/api\/admin\/(payments|payouts|reports|promo-codes)(\/|$)/, read: ["finance"], write: ["finance"] }
 ];
-function adminCan(role, path6, method) {
+function adminCan(role, path7, method) {
   const r = role || "super";
   if (r === "super") return true;
-  const rule = RULES2.find((x) => x.re.test(path6));
+  const rule = RULES2.find((x) => x.re.test(path7));
   if (!rule) return false;
   const perms = method === "GET" ? rule.read : rule.write;
   return perms.includes("any") || perms.includes(r);
@@ -2665,14 +2665,14 @@ function requireAdmin(req, res, next) {
       if (!me.isAdmin) return res.status(403).json({ error: "Admin access required" });
       req.user.isAdmin = true;
       req.user.adminRole = me.role ?? "super";
-      const path6 = req.originalUrl.split("?")[0];
+      const path7 = req.originalUrl.split("?")[0];
       if (me.totpEnabled && !req.user.mfa) {
         return res.status(401).json({ error: "Sign in again with your authenticator code", code: "mfa_required" });
       }
-      if (!me.totpEnabled && getSettings().requireAdminTwoFactor && !MFA_SETUP_PATHS.test(path6)) {
+      if (!me.totpEnabled && getSettings().requireAdminTwoFactor && !MFA_SETUP_PATHS.test(path7)) {
         return res.status(403).json({ error: "Set up two-step login to use the admin console", code: "mfa_setup_required" });
       }
-      if (!adminCan(me.role, path6, req.method)) {
+      if (!adminCan(me.role, path7, req.method)) {
         return res.status(403).json({ error: `Your role (${ADMIN_ROLES[me.role ?? "super"].label}) can't do this`, code: "role_forbidden" });
       }
       next();
@@ -3110,8 +3110,8 @@ function registerInspectionRoutes(app2) {
     res.status(201).json(claim);
   });
   app2.get("/api/claims", requireAuth, async (req, res) => {
-    const rows = await db.select().from(damageClaims).where(or2(eq7(damageClaims.filedBy, req.user.id), eq7(damageClaims.againstUserId, req.user.id))).orderBy(desc2(damageClaims.createdAt));
-    res.json(await Promise.all(rows.map(enrichClaim)));
+    const rows2 = await db.select().from(damageClaims).where(or2(eq7(damageClaims.filedBy, req.user.id), eq7(damageClaims.againstUserId, req.user.id))).orderBy(desc2(damageClaims.createdAt));
+    res.json(await Promise.all(rows2.map(enrichClaim)));
   });
   app2.get("/api/claims/:id", requireAuth, async (req, res) => {
     const [c] = await db.select().from(damageClaims).where(eq7(damageClaims.id, req.params.id));
@@ -3144,8 +3144,8 @@ function registerInspectionRoutes(app2) {
   });
   app2.get("/api/admin/claims", requireAdmin, async (req, res) => {
     const status = String(req.query.status || "");
-    const rows = await db.select().from(damageClaims).where(status === "active" ? inArray3(damageClaims.status, ["open", "under_review", "approved"]) : status ? eq7(damageClaims.status, status) : void 0).orderBy(desc2(damageClaims.createdAt));
-    res.json(await Promise.all(rows.map(enrichClaim)));
+    const rows2 = await db.select().from(damageClaims).where(status === "active" ? inArray3(damageClaims.status, ["open", "under_review", "approved"]) : status ? eq7(damageClaims.status, status) : void 0).orderBy(desc2(damageClaims.createdAt));
+    res.json(await Promise.all(rows2.map(enrichClaim)));
   });
   app2.get("/api/admin/claims/:id", requireAdmin, async (req, res) => {
     const [c] = await db.select().from(damageClaims).where(eq7(damageClaims.id, req.params.id));
@@ -3359,15 +3359,15 @@ async function hostBalances(vehicleById, hostOf) {
     return { ...r, earned: r2(r.earned), paid: r2(p), owed: r2(Math.max(0, r.earned - p)) };
   }).sort((a, b) => b.owed - a.owed);
 }
-function csv(rows) {
-  if (!rows.length) return "";
-  const cols = Object.keys(rows[0]);
+function csv(rows2) {
+  if (!rows2.length) return "";
+  const cols = Object.keys(rows2[0]);
   const cell = (v) => {
     let s = v == null ? "" : String(v);
     if (/^[=+\-@]/.test(s)) s = "'" + s;
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  return [cols.join(","), ...rows.map((r) => cols.map((c) => cell(r[c])).join(","))].join("\n");
+  return [cols.join(","), ...rows2.map((r) => cols.map((c) => cell(r[c])).join(","))].join("\n");
 }
 function registerReportRoutes(app2) {
   app2.get("/api/admin/reports", requireAdmin, async (req, res) => {
@@ -3383,19 +3383,19 @@ function registerReportRoutes(app2) {
       const { from, to } = range(req.query);
       const type = String(req.query.type || "vehicles");
       const rep = await buildReport(from, to);
-      let rows;
-      if (type === "vehicles") rows = rep.vehicles.map(({ vehicleId, ...r }) => r);
-      else if (type === "cities") rows = rep.cities;
-      else if (type === "hosts") rows = rep.hosts.map(({ ownerId, userId, ...r }) => r);
-      else if (type === "daily") rows = rep.days;
+      let rows2;
+      if (type === "vehicles") rows2 = rep.vehicles.map(({ vehicleId, ...r }) => r);
+      else if (type === "cities") rows2 = rep.cities;
+      else if (type === "hosts") rows2 = rep.hosts.map(({ ownerId, userId, ...r }) => r);
+      else if (type === "daily") rows2 = rep.days;
       else if (type === "payments") {
         const pays = await db.select().from(payments).where(and6(gte2(payments.createdAt, from), lte2(payments.createdAt, to)));
-        rows = pays.map((p) => ({ date: p.createdAt?.toISOString(), payment: p.id, trip: p.tripId, status: p.status, amount: p.amount, hostPayout: p.ownerPayout, platformFee: p.platformFee, paypalOrder: p.paypalOrderId }));
+        rows2 = pays.map((p) => ({ date: p.createdAt?.toISOString(), payment: p.id, trip: p.tripId, status: p.status, amount: p.amount, hostPayout: p.ownerPayout, platformFee: p.platformFee, paypalOrder: p.paypalOrderId }));
       } else return res.status(400).json({ error: "Unknown export" });
       const name = `rush-${type}-${from.toISOString().slice(0, 10)}-to-${to.toISOString().slice(0, 10)}.csv`;
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
       res.setHeader("Content-Disposition", `attachment; filename="${name}"`);
-      res.send(csv(rows));
+      res.send(csv(rows2));
     } catch (err) {
       res.status(400).json({ error: err?.message || "Could not export" });
     }
@@ -3424,8 +3424,8 @@ function stripeReady() {
   const s = getSettings();
   return s.identityEnabled && !!s.stripeSecretKey;
 }
-async function stripe(method, path6, form) {
-  const res = await fetch(`${STRIPE}${path6}`, {
+async function stripe(method, path7, form) {
+  const res = await fetch(`${STRIPE}${path7}`, {
     method,
     headers: {
       Authorization: `Bearer ${getSettings().stripeSecretKey}`,
@@ -3552,8 +3552,8 @@ async function ensureReferralCode(userId) {
 }
 var citySlug = (city, stateCode) => `${city}-${stateCode}`.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 async function liveVehiclesIn(city) {
-  const rows = await db.select({ v: vehicles, status: ownerVehicles.listingStatus }).from(vehicles).leftJoin(ownerVehicles, eq10(ownerVehicles.vehicleId, vehicles.id)).where(and7(eq10(vehicles.isAvailable, true), ilike(vehicles.locationAddress, `%${city}%`)));
-  return rows.filter((r) => !r.status || r.status === "active").map((r) => r.v);
+  const rows2 = await db.select({ v: vehicles, status: ownerVehicles.listingStatus }).from(vehicles).leftJoin(ownerVehicles, eq10(ownerVehicles.vehicleId, vehicles.id)).where(and7(eq10(vehicles.isAvailable, true), ilike(vehicles.locationAddress, `%${city}%`)));
+  return rows2.filter((r) => !r.status || r.status === "active").map((r) => r.v);
 }
 var promoSchema = z2.object({
   code: z2.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{3,30}$/, "use 3\u201330 letters, numbers, - or _"),
@@ -3618,8 +3618,8 @@ function registerFeatureRoutes(app2) {
     });
   });
   app2.get("/api/me/credits", requireAuth, async (req, res) => {
-    const rows = await db.select().from(userCredits).where(eq10(userCredits.userId, req.user.id)).orderBy(desc3(userCredits.createdAt)).limit(100);
-    res.json({ balance: (await creditBalance(req.user.id)).toFixed(2), entries: rows });
+    const rows2 = await db.select().from(userCredits).where(eq10(userCredits.userId, req.user.id)).orderBy(desc3(userCredits.createdAt)).limit(100);
+    res.json({ balance: (await creditBalance(req.user.id)).toFixed(2), entries: rows2 });
   });
   app2.get("/api/referral/:code", async (req, res) => {
     const u = await findUserByReferralCode(req.params.code);
@@ -3627,8 +3627,8 @@ function registerFeatureRoutes(app2) {
     res.json({ firstName: u.name.split(" ")[0], discount: getSettings().referralNewUserDiscount });
   });
   app2.get("/api/admin/users/:id/credits", requireAdmin, async (req, res) => {
-    const rows = await db.select().from(userCredits).where(eq10(userCredits.userId, req.params.id)).orderBy(desc3(userCredits.createdAt));
-    res.json({ balance: (await creditBalance(req.params.id)).toFixed(2), entries: rows });
+    const rows2 = await db.select().from(userCredits).where(eq10(userCredits.userId, req.params.id)).orderBy(desc3(userCredits.createdAt));
+    res.json({ balance: (await creditBalance(req.params.id)).toFixed(2), entries: rows2 });
   });
   app2.post("/api/admin/users/:id/credits", requireAdmin, async (req, res) => {
     const amount = Number(req.body?.amount);
@@ -3645,8 +3645,8 @@ function registerFeatureRoutes(app2) {
     res.status(201).json({ balance: (await creditBalance(u.id)).toFixed(2) });
   });
   app2.get("/api/admin/promo-codes", requireAdmin, async (_req, res) => {
-    const rows = await db.select().from(promoCodes).orderBy(desc3(promoCodes.createdAt));
-    res.json(await Promise.all(rows.map(async (p) => ({ ...p, ...await promoUsage(p.code) }))));
+    const rows2 = await db.select().from(promoCodes).orderBy(desc3(promoCodes.createdAt));
+    res.json(await Promise.all(rows2.map(async (p) => ({ ...p, ...await promoUsage(p.code) }))));
   });
   app2.post("/api/admin/promo-codes", requireAdmin, async (req, res) => {
     const parsed = promoSchema.safeParse(req.body);
@@ -3740,15 +3740,126 @@ function registerFeatureRoutes(app2) {
   });
 }
 
+// server/userDelete.ts
+init_db();
+import fs3 from "fs";
+import path3 from "path";
+import { sql as sql10 } from "drizzle-orm";
+var list = (ids) => sql10`string_to_array(${ids.join(",")}, ',')`;
+async function rows(q, exec = db) {
+  const r = await exec.execute(q);
+  return r.rows ?? r;
+}
+async function idsOf(q, exec = db) {
+  return (await rows(q, exec)).map((r) => String(r.id));
+}
+async function collect(userId, exec = db) {
+  const owners = await idsOf(sql10`select id from owner_profiles where user_id = ${userId}`, exec);
+  const vehicles2 = owners.length ? await idsOf(sql10`select vehicle_id as id from owner_vehicles where owner_id = any(${list(owners)})`, exec) : [];
+  const trips2 = await idsOf(sql10`select id from trips where user_id = ${userId} or vehicle_id = any(${list(vehicles2)})`, exec);
+  const ownTrips = await idsOf(sql10`select id from trips where user_id = ${userId}`, exec);
+  const payments2 = await idsOf(sql10`select id from payments where trip_id = any(${list(trips2)}) or user_id = ${userId}`, exec);
+  const conversations2 = await idsOf(sql10`
+    select id from conversations
+    where trip_id = any(${list(trips2)}) or participant1_id = ${userId} or participant2_id = ${userId} or vehicle_id = any(${list(vehicles2)})`, exec);
+  return { owners, vehicles: vehicles2, trips: trips2, ownTrips, payments: payments2, conversations: conversations2 };
+}
+async function count(q, exec = db) {
+  const [r] = await rows(q, exec);
+  return Number(r?.n ?? 0);
+}
+async function previewUserDelete(userId) {
+  const c = await collect(userId);
+  const paypalPayments = await count(sql10`select count(*) as n from payments where id = any(${list(c.payments)}) and paypal_capture_id is not null`);
+  const claims = await count(sql10`
+    select count(*) as n from damage_claims
+    where trip_id = any(${list(c.trips)}) or filed_by = ${userId} or against_user_id = ${userId} or vehicle_id = any(${list(c.vehicles)})`);
+  const reviews2 = await count(sql10`select count(*) as n from reviews where trip_id = any(${list(c.trips)}) or user_id = ${userId} or vehicle_id = any(${list(c.vehicles)})`);
+  const documents = await count(sql10`select count(*) as n from user_documents where user_id = ${userId}`);
+  const favorites2 = await count(sql10`select count(*) as n from favorites where user_id = ${userId}`);
+  const other = await count(sql10`
+    select (select count(*) from insurance_policies where user_id = ${userId})
+         + (select count(*) from push_tokens where user_id = ${userId})
+         + (select count(*) from password_reset_tokens where user_id = ${userId})
+         + (select count(*) from vehicle_verifications where reviewer_id = ${userId})
+         + (select count(*) from user_documents where reviewer_id = ${userId})
+         + (select count(*) from trip_inspections where submitted_by = ${userId}) as n`);
+  const preview = {
+    trips: c.trips.length,
+    tripsOnTheirCars: c.trips.length - c.ownTrips.length,
+    listings: c.vehicles.length,
+    payments: c.payments.length,
+    paypalPayments,
+    claims,
+    conversations: c.conversations.length,
+    reviews: reviews2,
+    documents,
+    favorites: favorites2,
+    hostProfile: c.owners.length > 0,
+    other,
+    hasRecords: false
+  };
+  preview.hasRecords = c.owners.length + c.trips.length + c.payments.length + c.conversations.length + claims + reviews2 + documents + favorites2 + other > 0;
+  return preview;
+}
+var PaidTripsError = class extends Error {
+  constructor(paypalPayments) {
+    super("This user has trips paid through PayPal, so their records are kept for accounting.");
+    this.paypalPayments = paypalPayments;
+  }
+};
+async function deleteUserWithRecords(userId) {
+  const removedTrips = [];
+  const result = await db.transaction(async (tx) => {
+    const c = await collect(userId, tx);
+    const paid = await count(sql10`select count(*) as n from payments where id = any(${list(c.payments)}) and paypal_capture_id is not null`, tx);
+    if (paid > 0) throw new PaidTripsError(paid);
+    const { owners, vehicles: vehicles2, trips: trips2, payments: payments2, conversations: conversations2 } = c;
+    await tx.execute(sql10`delete from damage_claims
+      where trip_id = any(${list(trips2)}) or filed_by = ${userId} or against_user_id = ${userId} or vehicle_id = any(${list(vehicles2)})`);
+    await tx.execute(sql10`delete from messages where conversation_id = any(${list(conversations2)}) or sender_id = ${userId}`);
+    await tx.execute(sql10`delete from conversations where id = any(${list(conversations2)})`);
+    await tx.execute(sql10`delete from reviews where trip_id = any(${list(trips2)}) or user_id = ${userId} or vehicle_id = any(${list(vehicles2)})`);
+    await tx.execute(sql10`delete from payouts where payment_id = any(${list(payments2)}) or owner_id = any(${list(owners)})`);
+    await tx.execute(sql10`delete from payments where id = any(${list(payments2)})`);
+    await tx.execute(sql10`delete from trip_inspections where trip_id = any(${list(trips2)}) or submitted_by = ${userId}`);
+    await tx.execute(sql10`delete from trips where id = any(${list(trips2)})`);
+    await tx.execute(sql10`delete from favorites where user_id = ${userId} or vehicle_id = any(${list(vehicles2)})`);
+    await tx.execute(sql10`delete from availability_slots where vehicle_id = any(${list(vehicles2)})`);
+    await tx.execute(sql10`delete from vehicle_verifications where owner_id = any(${list(owners)}) or vehicle_id = any(${list(vehicles2)})`);
+    await tx.execute(sql10`update vehicle_verifications set reviewer_id = null where reviewer_id = ${userId}`);
+    await tx.execute(sql10`delete from insurance_policies where user_id = ${userId} or owner_id = any(${list(owners)})`);
+    await tx.execute(sql10`delete from owner_vehicles where owner_id = any(${list(owners)}) or vehicle_id = any(${list(vehicles2)})`);
+    await tx.execute(sql10`delete from vehicles where id = any(${list(vehicles2)})`);
+    await tx.execute(sql10`delete from owner_profiles where id = any(${list(owners)})`);
+    await tx.execute(sql10`delete from user_documents where user_id = ${userId}`);
+    await tx.execute(sql10`update user_documents set reviewer_id = null where reviewer_id = ${userId}`);
+    await tx.execute(sql10`delete from password_reset_tokens where user_id = ${userId}`);
+    await tx.execute(sql10`delete from push_tokens where user_id = ${userId}`);
+    await tx.execute(sql10`update users set referred_by = null where referred_by = ${userId}`);
+    await tx.execute(sql10`delete from users where id = ${userId}`);
+    removedTrips.push(...trips2);
+    return { trips: trips2.length, listings: vehicles2.length };
+  });
+  const root = path3.resolve(process.cwd(), "uploads", "inspections");
+  for (const id of removedTrips) {
+    const dir = path3.resolve(root, id);
+    if (path3.dirname(dir) !== root) continue;
+    fs3.promises.rm(dir, { recursive: true, force: true }).catch(() => {
+    });
+  }
+  return result;
+}
+
 // server/routes.ts
 import { createRemoteJWKSet, jwtVerify } from "jose";
 
 // server/admin.ts
 import * as crypto5 from "node:crypto";
-import * as fs3 from "node:fs";
-import * as path3 from "node:path";
+import * as fs4 from "node:fs";
+import * as path4 from "node:path";
 import { z as z3 } from "zod";
-import { and as and8, desc as desc4, eq as eq11, ilike as ilike2, inArray as inArray5, or as or3, sql as sql10 } from "drizzle-orm";
+import { and as and8, desc as desc4, eq as eq11, ilike as ilike2, inArray as inArray5, or as or3, sql as sql11 } from "drizzle-orm";
 init_db();
 init_schema();
 var DOCUMENT_TYPES = {
@@ -3765,7 +3876,7 @@ var DOC_MIME = {
   "image/webp": { ext: "webp", magic: Buffer.from([82, 73, 70, 70]) }
 };
 var MAX_DOC_BYTES = 10 * 1024 * 1024;
-var DOCS_DIR = path3.resolve(process.cwd(), "uploads", "documents");
+var DOCS_DIR = path4.resolve(process.cwd(), "uploads", "documents");
 async function storeDocumentFile(base64, mimeType) {
   const spec = DOC_MIME[mimeType];
   if (!spec) return { error: "Documents must be a PDF, JPG, PNG or WEBP file" };
@@ -3775,15 +3886,15 @@ async function storeDocumentFile(base64, mimeType) {
   if (!buffer.subarray(0, spec.magic.length).equals(spec.magic)) {
     return { error: "File content does not match its type" };
   }
-  fs3.mkdirSync(DOCS_DIR, { recursive: true });
+  fs4.mkdirSync(DOCS_DIR, { recursive: true });
   const name = `doc_${Date.now()}_${crypto5.randomBytes(8).toString("hex")}.${spec.ext}`;
-  await fs3.promises.writeFile(path3.join(DOCS_DIR, name), buffer);
+  await fs4.promises.writeFile(path4.join(DOCS_DIR, name), buffer);
   return { url: `/uploads/documents/${name}` };
 }
 function removeDocumentFile(url) {
   if (!url?.startsWith("/uploads/documents/")) return;
-  const file = path3.join(DOCS_DIR, path3.basename(url));
-  fs3.promises.unlink(file).catch(() => {
+  const file = path4.join(DOCS_DIR, path4.basename(url));
+  fs4.promises.unlink(file).catch(() => {
   });
 }
 function actor2(req) {
@@ -3852,7 +3963,7 @@ function registerAdminRoutes(app2) {
     try {
       const soon = new Date(Date.now() + 30 * 24 * 60 * 60 * 1e3);
       const [[counts], recent] = await Promise.all([
-        db.execute(sql10`
+        db.execute(sql11`
           SELECT
             (SELECT count(*) FROM vehicle_verifications WHERE status = 'pending')::int AS "pendingVerifications",
             (SELECT count(*) FROM user_documents WHERE verification_status = 'pending')::int AS "pendingDocuments",
@@ -3879,7 +3990,7 @@ function registerAdminRoutes(app2) {
         db.select().from(ownerVehicles),
         db.select({ id: ownerProfiles.id, userId: ownerProfiles.userId, name: users.name, email: users.email }).from(ownerProfiles).innerJoin(users, eq11(users.id, ownerProfiles.userId)),
         db.select().from(vehicleVerifications).orderBy(desc4(vehicleVerifications.createdAt)),
-        db.select({ vehicleId: trips.vehicleId, n: sql10`count(*)::int` }).from(trips).groupBy(trips.vehicleId)
+        db.select({ vehicleId: trips.vehicleId, n: sql11`count(*)::int` }).from(trips).groupBy(trips.vehicleId)
       ]);
       const linkByVehicle = new Map(links.map((l) => [l.vehicleId, l]));
       const profileById = new Map(profiles.map((p) => [p.id, p]));
@@ -3976,7 +4087,7 @@ function registerAdminRoutes(app2) {
     try {
       const vehicle = await storage.getVehicle(req.params.id);
       if (!vehicle) return res.status(404).json({ error: "Vehicle not found" });
-      const [{ n }] = await db.select({ n: sql10`count(*)::int` }).from(trips).where(eq11(trips.vehicleId, vehicle.id));
+      const [{ n }] = await db.select({ n: sql11`count(*)::int` }).from(trips).where(eq11(trips.vehicleId, vehicle.id));
       if (n > 0) {
         return res.status(409).json({
           error: `${vehicle.name} has ${n} trip(s) on record, so it can't be deleted. Hide it instead to remove it from the marketplace.`
@@ -4002,14 +4113,14 @@ function registerAdminRoutes(app2) {
   app2.get("/api/admin/verifications", requireAdmin, async (req, res) => {
     try {
       const status = typeof req.query.status === "string" ? req.query.status : "";
-      const rows = await db.select().from(vehicleVerifications).where(status && status !== "all" ? eq11(vehicleVerifications.status, status) : void 0).orderBy(desc4(vehicleVerifications.submittedAt));
-      const vehicleIds = [...new Set(rows.map((r) => r.vehicleId))];
-      const ownerIds = [...new Set(rows.map((r) => r.ownerId))];
+      const rows2 = await db.select().from(vehicleVerifications).where(status && status !== "all" ? eq11(vehicleVerifications.status, status) : void 0).orderBy(desc4(vehicleVerifications.submittedAt));
+      const vehicleIds = [...new Set(rows2.map((r) => r.vehicleId))];
+      const ownerIds = [...new Set(rows2.map((r) => r.ownerId))];
       const [vehicleRows, profileRows] = await Promise.all([
         vehicleIds.length ? db.select().from(vehicles).where(inArray5(vehicles.id, vehicleIds)) : [],
         ownerIds.length ? db.select().from(ownerProfiles).where(inArray5(ownerProfiles.id, ownerIds)) : []
       ]);
-      const userIds = [.../* @__PURE__ */ new Set([...profileRows.map((p) => p.userId), ...rows.map((r) => r.reviewerId).filter(Boolean)])];
+      const userIds = [.../* @__PURE__ */ new Set([...profileRows.map((p) => p.userId), ...rows2.map((r) => r.reviewerId).filter(Boolean)])];
       const [userRows, docRows] = await Promise.all([
         userIds.length ? db.select({ id: users.id, name: users.name, email: users.email, phone: users.phone, createdAt: users.createdAt }).from(users).where(inArray5(users.id, userIds)) : [],
         userIds.length ? db.select({
@@ -4023,7 +4134,7 @@ function registerAdminRoutes(app2) {
       const vehicleById = new Map(vehicleRows.map((v) => [v.id, v]));
       const profileById = new Map(profileRows.map((p) => [p.id, p]));
       const userById = new Map(userRows.map((u) => [u.id, u]));
-      res.json(rows.map((r) => {
+      res.json(rows2.map((r) => {
         const profile = profileById.get(r.ownerId);
         const owner = profile ? userById.get(profile.userId) : void 0;
         const reviewer = r.reviewerId ? userById.get(r.reviewerId) : void 0;
@@ -4092,12 +4203,12 @@ function registerAdminRoutes(app2) {
       if (status && status !== "all") {
         if (status === "expiring") {
           conds.push(eq11(userDocuments.verificationStatus, "approved"));
-          conds.push(sql10`${userDocuments.expiryDate} IS NOT NULL AND ${userDocuments.expiryDate} <= ${new Date(Date.now() + 30 * 864e5)}`);
+          conds.push(sql11`${userDocuments.expiryDate} IS NOT NULL AND ${userDocuments.expiryDate} <= ${new Date(Date.now() + 30 * 864e5)}`);
         } else conds.push(eq11(userDocuments.verificationStatus, status));
       }
       if (type) conds.push(eq11(userDocuments.documentType, type));
       if (userId) conds.push(eq11(userDocuments.userId, userId));
-      const rows = await db.select({
+      const rows2 = await db.select({
         id: userDocuments.id,
         userId: userDocuments.userId,
         documentType: userDocuments.documentType,
@@ -4114,11 +4225,11 @@ function registerAdminRoutes(app2) {
         userName: users.name,
         userEmail: users.email
       }).from(userDocuments).innerJoin(users, eq11(users.id, userDocuments.userId)).where(conds.length ? and8(...conds) : void 0).orderBy(desc4(userDocuments.submittedAt));
-      const reviewerIds = [...new Set(rows.map((r) => r.reviewerId).filter(Boolean))];
+      const reviewerIds = [...new Set(rows2.map((r) => r.reviewerId).filter(Boolean))];
       const reviewers = reviewerIds.length ? await db.select({ id: users.id, name: users.name }).from(users).where(inArray5(users.id, reviewerIds)) : [];
       const reviewerById = new Map(reviewers.map((r) => [r.id, r.name]));
       const now = Date.now();
-      res.json(rows.map((r) => ({
+      res.json(rows2.map((r) => ({
         ...r,
         hasFile: Boolean(r.documentUrl),
         documentUrl: void 0,
@@ -4226,12 +4337,12 @@ function registerAdminRoutes(app2) {
       if (!doc) return res.status(404).json({ error: "Document not found" });
       if (doc.userId !== req.user.id && !await isActiveAdmin(req, "user-documents")) return res.status(403).json({ error: "Access denied" });
       if (!doc.documentUrl?.startsWith("/uploads/documents/")) return res.status(404).json({ error: "No file attached" });
-      const file = path3.join(DOCS_DIR, path3.basename(doc.documentUrl));
-      if (!fs3.existsSync(file)) return res.status(404).json({ error: "File is missing from storage" });
+      const file = path4.join(DOCS_DIR, path4.basename(doc.documentUrl));
+      if (!fs4.existsSync(file)) return res.status(404).json({ error: "File is missing from storage" });
       res.setHeader("Cache-Control", "private, no-store");
       res.setHeader("Content-Type", doc.mimeType || "application/octet-stream");
       res.setHeader("Content-Disposition", `inline; filename="${(doc.fileName || "document").replace(/[^\w.\- ]/g, "_")}"`);
-      fs3.createReadStream(file).pipe(res);
+      fs4.createReadStream(file).pipe(res);
     } catch (error) {
       console.error("document download failed:", error);
       res.status(500).json({ error: "Failed to load document" });
@@ -4340,7 +4451,7 @@ function registerAdminRoutes(app2) {
       const where = conds.length ? and8(...conds) : void 0;
       const [items, [{ total }]] = await Promise.all([
         db.select().from(auditLogs).where(where).orderBy(desc4(auditLogs.createdAt)).limit(limit).offset(offset),
-        db.select({ total: sql10`count(*)::int` }).from(auditLogs).where(where)
+        db.select({ total: sql11`count(*)::int` }).from(auditLogs).where(where)
       ]);
       res.json({ items, total });
     } catch (error) {
@@ -4954,8 +5065,8 @@ async function registerRoutes(app2) {
   });
   app2.get("/api/notifications/unread-count", requireAuth, async (req, res) => {
     try {
-      const count = await storage.getUnreadNotificationCount(req.user.id);
-      res.json({ count });
+      const count2 = await storage.getUnreadNotificationCount(req.user.id);
+      res.json({ count: count2 });
     } catch {
       res.status(500).json({ error: "Failed to fetch count" });
     }
@@ -5119,9 +5230,9 @@ async function registerRoutes(app2) {
       const buffer = Buffer.from(data, "base64");
       if (buffer.length > 5 * 1024 * 1024) return res.status(400).json({ error: "Image must be under 5 MB" });
       const safeName = `avatar_${req.user.id}_${Date.now()}.${ext}`;
-      const avatarsDir = path4.resolve(process.cwd(), "uploads", "avatars");
-      fs4.mkdirSync(avatarsDir, { recursive: true });
-      await fs4.promises.writeFile(path4.join(avatarsDir, safeName), buffer);
+      const avatarsDir = path5.resolve(process.cwd(), "uploads", "avatars");
+      fs5.mkdirSync(avatarsDir, { recursive: true });
+      await fs5.promises.writeFile(path5.join(avatarsDir, safeName), buffer);
       const avatarUrl = `/uploads/avatars/${safeName}`;
       await storage.updateUser(req.user.id, { avatarUrl });
       res.json({ url: avatarUrl });
@@ -5148,11 +5259,11 @@ async function registerRoutes(app2) {
       if (!validateImageMagicBytes(buffer, ext)) {
         return res.status(400).json({ error: "File content does not match declared type" });
       }
-      const uploadsDir = path4.resolve(process.cwd(), "uploads", "vehicles");
-      fs4.mkdirSync(uploadsDir, { recursive: true });
+      const uploadsDir = path5.resolve(process.cwd(), "uploads", "vehicles");
+      fs5.mkdirSync(uploadsDir, { recursive: true });
       const safeName = `${Date.now()}-${crypto6.randomBytes(8).toString("hex")}.${ext}`;
-      const filePath = path4.join(uploadsDir, safeName);
-      await fs4.promises.writeFile(filePath, buffer);
+      const filePath = path5.join(uploadsDir, safeName);
+      await fs5.promises.writeFile(filePath, buffer);
       res.json({ url: `/uploads/vehicles/${safeName}` });
     } catch (error) {
       res.status(500).json({ error: "Failed to upload image" });
@@ -5592,8 +5703,8 @@ async function registerRoutes(app2) {
         if (userId !== req.user.id && !req.user.isAdmin) {
           return res.status(403).json({ error: "Access denied" });
         }
-        const count = await storage.getUnreadMessageCount(userId);
-        res.json({ unreadCount: count });
+        const count2 = await storage.getUnreadMessageCount(userId);
+        res.json({ unreadCount: count2 });
       } catch (error) {
         res.status(500).json({ error: "Failed to get unread count" });
       }
@@ -5703,11 +5814,11 @@ async function registerRoutes(app2) {
       if (!validateImageMagicBytes(buffer, ext)) {
         return res.status(400).json({ error: "File content does not match declared type" });
       }
-      const uploadsDir = path4.resolve(process.cwd(), "uploads", "vehicles");
-      fs4.mkdirSync(uploadsDir, { recursive: true });
+      const uploadsDir = path5.resolve(process.cwd(), "uploads", "vehicles");
+      fs5.mkdirSync(uploadsDir, { recursive: true });
       const safeName = `${Date.now()}-${crypto6.randomBytes(8).toString("hex")}.${ext}`;
-      const filePath = path4.join(uploadsDir, safeName);
-      await fs4.promises.writeFile(filePath, buffer);
+      const filePath = path5.join(uploadsDir, safeName);
+      await fs5.promises.writeFile(filePath, buffer);
       res.json({ url: `/uploads/vehicles/${safeName}` });
     } catch (error) {
       res.status(500).json({ error: "Failed to upload image" });
@@ -5807,6 +5918,16 @@ async function registerRoutes(app2) {
       res.status(500).json({ error: "Failed to update user" });
     }
   });
+  app2.get("/api/admin/users/:id/delete-preview", requireAdmin, async (req, res) => {
+    try {
+      const user = await storage.getUser(req.params.id);
+      if (!user) return res.status(404).json({ error: "User not found" });
+      res.json(await previewUserDelete(user.id));
+    } catch (error) {
+      console.error("User delete preview failed:", error);
+      res.status(500).json({ error: "Failed to check this user's records" });
+    }
+  });
   app2.delete("/api/admin/users/:id", requireAdmin, async (req, res) => {
     try {
       if (req.params.id === req.user.id) {
@@ -5814,15 +5935,45 @@ async function registerRoutes(app2) {
       }
       const user = await storage.getUser(req.params.id);
       if (!user) return res.status(404).json({ error: "User not found" });
-      await storage.deleteUser(req.params.id);
-      await audit({ id: req.user.id, email: req.user.email }, "user.deleted", `Deleted account ${user.email}`, { type: "user", id: user.id });
+      const actor3 = { id: req.user.id, email: req.user.email };
+      if (req.query.withRecords === "1") {
+        const confirmEmail = String(req.body?.confirmEmail ?? "").trim().toLowerCase();
+        if (confirmEmail !== user.email.toLowerCase()) {
+          return res.status(400).json({ error: "Type the user's email address to confirm", code: "confirm_required" });
+        }
+        const removed = await deleteUserWithRecords(user.id);
+        forgetCachedUser(user.id);
+        await audit(
+          actor3,
+          "user.deleted",
+          `Deleted account ${user.email} with its records (${removed.trips} trips, ${removed.listings} listings)`,
+          { type: "user", id: user.id }
+        );
+        return res.json({ success: true, ...removed });
+      }
+      const preview = await previewUserDelete(user.id);
+      if (preview.hasRecords) {
+        return res.status(409).json({
+          error: "This user has trips, listings or other records. Review them and delete the user together with their records.",
+          code: "has_records",
+          preview
+        });
+      }
+      await storage.deleteUser(user.id);
+      forgetCachedUser(user.id);
+      await audit(actor3, "user.deleted", `Deleted account ${user.email}`, { type: "user", id: user.id });
       res.json({ success: true });
     } catch (error) {
+      if (error instanceof PaidTripsError) {
+        return res.status(409).json({ error: error.message, code: "paid_trips", paypalPayments: error.paypalPayments });
+      }
       const msg = error?.message || error?.detail || "";
       const isFk = error?.code === "23503" || error?.cause?.code === "23503" || msg.includes("foreign key") || msg.includes("violates");
       if (isFk) {
-        return res.status(409).json({ error: "Cannot delete this user \u2014 they have existing trips, bookings, or other records. Remove those first." });
+        console.error("User delete blocked by a linked record:", error?.detail || msg);
+        return res.status(409).json({ error: "Cannot delete this user \u2014 another record still points to them." });
       }
+      console.error("User delete failed:", error);
       res.status(500).json({ error: "Failed to delete user" });
     }
   });
@@ -5976,10 +6127,10 @@ async function registerRoutes(app2) {
       res.status(500).json({ error: "Failed to fetch payouts" });
     }
   });
-  const MANUAL_PAYMENTS_PATH = path4.join(process.cwd(), "manual-payments.json");
+  const MANUAL_PAYMENTS_PATH = path5.join(process.cwd(), "manual-payments.json");
   function readManualPayments() {
     try {
-      return JSON.parse(fs4.readFileSync(MANUAL_PAYMENTS_PATH, "utf8"));
+      return JSON.parse(fs5.readFileSync(MANUAL_PAYMENTS_PATH, "utf8"));
     } catch {
       return [];
     }
@@ -6005,7 +6156,7 @@ async function registerRoutes(app2) {
       };
       const ledger = readManualPayments();
       ledger.unshift(entry);
-      fs4.writeFileSync(MANUAL_PAYMENTS_PATH, JSON.stringify(ledger, null, 2), "utf8");
+      fs5.writeFileSync(MANUAL_PAYMENTS_PATH, JSON.stringify(ledger, null, 2), "utf8");
       await audit({ id: req.user.id, email: req.user.email }, "payment.manual_charge", `Manual charge $${amountStr} for user ${userId}: ${description}`, { type: "user", id: userId });
       res.status(201).json(entry);
     } catch {
@@ -6020,8 +6171,8 @@ async function registerRoutes(app2) {
 }
 
 // server/index.ts
-import * as fs5 from "fs";
-import * as path5 from "path";
+import * as fs6 from "fs";
+import * as path6 from "path";
 
 // server/jobs.ts
 init_db();
@@ -6224,19 +6375,19 @@ function setupRequestLogging(app2) {
   });
 }
 function serveExpoManifest(platform, res) {
-  const manifestPath = path5.resolve(
+  const manifestPath = path6.resolve(
     process.cwd(),
     "static-build",
     platform,
     "manifest.json"
   );
-  if (!fs5.existsSync(manifestPath)) {
+  if (!fs6.existsSync(manifestPath)) {
     return res.status(404).json({ error: `Manifest not found for platform: ${platform}` });
   }
   res.setHeader("expo-protocol-version", "1");
   res.setHeader("expo-sfv-version", "0");
   res.setHeader("content-type", "application/json");
-  const manifest = fs5.readFileSync(manifestPath, "utf-8");
+  const manifest = fs6.readFileSync(manifestPath, "utf-8");
   res.send(manifest);
 }
 function serveHtmlFile(res, content) {
@@ -6247,13 +6398,13 @@ function serveHtmlFile(res, content) {
   res.status(200).send(content);
 }
 function readTemplate(filename) {
-  const filePath = path5.resolve(
+  const filePath = path6.resolve(
     process.cwd(),
     "server",
     "templates",
     filename
   );
-  return fs5.readFileSync(filePath, "utf-8");
+  return fs6.readFileSync(filePath, "utf-8");
 }
 function serveLandingPage({
   res,
@@ -6277,13 +6428,13 @@ function serveResetPasswordPage(res) {
   serveHtmlFile(res, readTemplate("reset-password.html"));
 }
 function configureExpoAndLanding(app2) {
-  const templatePath = path5.resolve(
+  const templatePath = path6.resolve(
     process.cwd(),
     "server",
     "templates",
     "landing-page.html"
   );
-  const landingPageTemplate = fs5.readFileSync(templatePath, "utf-8");
+  const landingPageTemplate = fs6.readFileSync(templatePath, "utf-8");
   log("Serving static Expo files with dynamic manifest routing");
   app2.use((req, res, next) => {
     if (req.path.startsWith("/api")) {
@@ -6323,11 +6474,11 @@ function configureExpoAndLanding(app2) {
     }
     next();
   });
-  app2.use("/assets", express.static(path5.resolve(process.cwd(), "assets")));
+  app2.use("/assets", express.static(path6.resolve(process.cwd(), "assets")));
   app2.use("/uploads/documents", (_req, res) => res.status(404).end());
   app2.use("/uploads/inspections", (_req, res) => res.status(404).end());
-  app2.use("/uploads", express.static(path5.resolve(process.cwd(), "uploads")));
-  app2.use(express.static(path5.resolve(process.cwd(), "static-build")));
+  app2.use("/uploads", express.static(path6.resolve(process.cwd(), "uploads")));
+  app2.use(express.static(path6.resolve(process.cwd(), "static-build")));
   log("Expo routing: Checking expo-platform header on / and /manifest");
 }
 function setupErrorHandler(app2) {

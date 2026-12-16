@@ -331,8 +331,18 @@ export const adminUpdateUser = (id: string, data: Partial<AdminUser>) =>
   http<AdminUser>(`/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const adminResetPassword = (id: string, password: string) =>
   http(`/admin/users/${id}/password`, { method: 'PATCH', body: JSON.stringify({ password }) });
-export const adminDeleteUser = (id: string) =>
-  http<{ success: boolean }>(`/admin/users/${id}`, { method: 'DELETE' });
+export interface UserDeletePreview {
+  trips: number; tripsOnTheirCars: number; listings: number; payments: number; paypalPayments: number;
+  claims: number; conversations: number; reviews: number; documents: number;
+  favorites: number; hostProfile: boolean; other: number; hasRecords: boolean;
+}
+export const adminUserDeletePreview = (id: string) => http<UserDeletePreview>(`/admin/users/${id}/delete-preview`);
+/** Plain delete, or with `confirmEmail` to also remove the user's trips, listings and other records. */
+export const adminDeleteUser = (id: string, confirmEmail?: string) =>
+  http<{ success: boolean; trips?: number; listings?: number }>(
+    `/admin/users/${id}${confirmEmail ? '?withRecords=1' : ''}`,
+    { method: 'DELETE', ...(confirmEmail ? { body: JSON.stringify({ confirmEmail }) } : {}) },
+  );
 
 export const adminGetVehicles = () => http<AdminVehicle[]>('/admin/vehicles');
 export const adminCreateVehicle = (data: AdminVehicleInput) =>

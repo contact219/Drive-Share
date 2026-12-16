@@ -35,6 +35,7 @@ import { requireAuth, requireAdmin, signToken, verifyToken, forgetCachedUser, ty
 import { loginResponse, registerSecurityRoutes } from "./security";
 import { notify, notifyAdmins } from "./notify";
 import { findUserByReferralCode, registerFeatureRoutes } from "./features";
+import { previewUserDelete, deleteUserWithRecords, PaidTripsError } from "./userDelete";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { registerAdminRoutes, storeDocumentFile, DOCUMENT_TYPES } from "./admin";
 import { audit, getSettings } from "./platform";
@@ -1753,6 +1754,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // What deleting this user would also remove (shown before a "delete with records").
+  app.get("/api/admin/users/:id/delete-preview", requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const user = await storage.getUser(req.params.id);
+      if (!user) return res.status(404).json({ error: "User not found" });
+      res.json(await previewUserDelete(user.id));
+    } catch (error) {
+      console.error("User delete preview failed:", error);
+      res.status(500).json({ error: "Failed to check this user's records" });
+    }
+  });
+
+  // Plain delete, or ?withRecords=1 to remove the user together with their trips, listings and other records.
   app.delete("/api/admin/users/:id", requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
     try {
       if (req.params.id === req.user!.id) {
@@ -1760,15 +1774,44 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       const user = await storage.getUser(req.params.id);
       if (!user) return res.status(404).json({ error: "User not found" });
-      await storage.deleteUser(req.params.id);
-      await audit({ id: req.user!.id, email: req.user!.email }, "user.deleted", `Deleted account ${user.email}`, { type: "user", id: user.id });
+      const actor = { id: req.user!.id, email: req.user!.email };
+
+      if (req.query.withRecords === "1") {
+        // The admin must type the account's email to confirm a delete that removes other records too.
+        const confirmEmail = String(req.body?.confirmEmail ?? "").trim().toLowerCase();
+        if (confirmEmail !== user.email.toLowerCase()) {
+          return res.status(400).json({ error: "Type the user's email address to confirm", code: "confirm_required" });
+        }
+        const removed = await deleteUserWithRecords(user.id);
+        forgetCachedUser(user.id);
+        await audit(actor, "user.deleted",
+          `Deleted account ${user.email} with its records (${removed.trips} trips, ${removed.listings} listings)`,
+          { type: "user", id: user.id });
+        return res.json({ success: true, ...removed });
+      }
+
+      const preview = await previewUserDelete(user.id);
+      if (preview.hasRecords) {
+        return res.status(409).json({
+          error: "This user has trips, listings or other records. Review them and delete the user together with their records.",
+          code: "has_records", preview,
+        });
+      }
+      await storage.deleteUser(user.id);
+      forgetCachedUser(user.id);
+      await audit(actor, "user.deleted", `Deleted account ${user.email}`, { type: "user", id: user.id });
       res.json({ success: true });
     } catch (error: any) {
+      if (error instanceof PaidTripsError) {
+        return res.status(409).json({ error: error.message, code: "paid_trips", paypalPayments: error.paypalPayments });
+      }
       const msg: string = error?.message || error?.detail || "";
       const isFk = error?.code === "23503" || (error?.cause as any)?.code === "23503" || msg.includes("foreign key") || msg.includes("violates");
       if (isFk) {
-        return res.status(409).json({ error: "Cannot delete this user — they have existing trips, bookings, or other records. Remove those first." });
+        console.error("User delete blocked by a linked record:", error?.detail || msg);
+        return res.status(409).json({ error: "Cannot delete this user — another record still points to them." });
       }
+      console.error("User delete failed:", error);
       res.status(500).json({ error: "Failed to delete user" });
     }
   });
