@@ -3,33 +3,40 @@ import { NavLink, Outlet, useNavigate, Link } from "react-router-dom";
 import {
   LayoutDashboard, Users, Car, Route, ShieldCheck, CreditCard, FileText,
   LogOut, Menu, X, ChevronRight, Settings, ClipboardList, Search, MapPin, MessageSquare, Download,
+  AlertTriangle, BarChart3, Tag, UserCog, Loader2,
 } from "lucide-react";
+import TwoStepSetup from "./admin/TwoStepSetup";
 import { useInstallAction } from "./InstallApp";
 import { useAppManifest } from "../lib/install";
 import { useAuth } from "../lib/auth";
-import { adminGetUsers, adminGetVehicles, adminGetTrips, adminGetOverview, AdminOverview } from "../lib/api";
+import { adminGetUsers, adminGetVehicles, adminGetTrips, adminGetOverview, adminGetMe, AdminOverview } from "../lib/api";
 import { AdminUiProvider } from "./admin/ui";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
+// `area` matches the permission names the server reports in /api/admin/me.
 const NAV = [
   { label: "Overview", items: [
     { to: "/admin", label: "Dashboard", icon: LayoutDashboard, end: true },
   ]},
   { label: "Management", items: [
-    { to: "/admin/users",         label: "Users",         icon: Users },
-    { to: "/admin/vehicles",      label: "Vehicles",      icon: Car },
-    { to: "/admin/trips",         label: "Trips",         icon: Route },
-    { to: "/admin/verifications", label: "Verifications", icon: ShieldCheck, badge: "pendingVerifications" },
-    { to: "/admin/documents",     label: "Documents",     icon: FileText, badge: "pendingDocuments" },
-    { to: "/admin/support",       label: "Support",       icon: MessageSquare },
+    { to: "/admin/users",         label: "Users",         icon: Users, area: "users" },
+    { to: "/admin/vehicles",      label: "Vehicles",      icon: Car, area: "vehicles" },
+    { to: "/admin/trips",         label: "Trips",         icon: Route, area: "trips" },
+    { to: "/admin/verifications", label: "Verifications", icon: ShieldCheck, badge: "pendingVerifications", area: "verifications" },
+    { to: "/admin/documents",     label: "Documents",     icon: FileText, badge: "pendingDocuments", area: "user-documents" },
+    { to: "/admin/claims",        label: "Damage claims", icon: AlertTriangle, badge: "openClaims", area: "claims" },
+    { to: "/admin/support",       label: "Support",       icon: MessageSquare, area: "support" },
   ]},
   { label: "Finance", items: [
-    { to: "/admin/payments", label: "Payments", icon: CreditCard },
+    { to: "/admin/reports",     label: "Reports",     icon: BarChart3, area: "reports" },
+    { to: "/admin/payments",    label: "Payments",    icon: CreditCard, area: "payments" },
+    { to: "/admin/promo-codes", label: "Promo codes", icon: Tag, area: "promo-codes" },
   ]},
   { label: "System", items: [
-    { to: "/admin/service-areas", label: "Service Areas", icon: MapPin },
-    { to: "/admin/config",        label: "Config",        icon: Settings },
-    { to: "/admin/audit-log",     label: "Audit Log",     icon: ClipboardList },
+    { to: "/admin/service-areas", label: "Service Areas", icon: MapPin, area: "service-areas" },
+    { to: "/admin/config",        label: "Config",        icon: Settings, area: "config" },
+    { to: "/admin/audit-log",     label: "Audit Log",     icon: ClipboardList, area: "audit-log" },
+    { to: "/admin/security",      label: "My account",    icon: UserCog },
   ]},
 ];
 
@@ -110,7 +117,21 @@ export default function AdminLayout() {
   const [open, setOpen] = useState(false);
   const { user, signOut } = useAuth();
   const nav = useNavigate();
-  const { data: overview } = useQuery({ queryKey: ["admin-overview"], queryFn: adminGetOverview, refetchInterval: 60_000 });
+  const qc = useQueryClient();
+  const { data: me, isLoading: meLoading, refetch: refetchMe } = useQuery({ queryKey: ["admin-me"], queryFn: adminGetMe, retry: false });
+  const needsSetup = !!me && !me.totpEnabled && me.mfaRequired;
+  const { data: overview } = useQuery({ queryKey: ["admin-overview"], queryFn: adminGetOverview, refetchInterval: 60_000, enabled: !!me && !needsSetup });
+
+  // The server says this session needs two-step login: sign in again (or set it up).
+  useEffect(() => {
+    const onSecurity = (e: Event) => {
+      const code = (e as CustomEvent<string>).detail;
+      if (code === "mfa_required") { signOut(); nav("/login?next=/admin", { replace: true }); }
+      else refetchMe();
+    };
+    window.addEventListener("rush:admin-security", onSecurity);
+    return () => window.removeEventListener("rush:admin-security", onSecurity);
+  }, [signOut, nav, refetchMe]);
   useAppManifest("admin");
   const install = useInstallAction("admin");
 
@@ -120,12 +141,14 @@ export default function AdminLayout() {
         <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-grad text-xs font-black text-ink-900">A</div>
         <div>
           <div className="text-sm font-extrabold tracking-tight">Rush Admin</div>
-          <div className="text-[10px] text-slate-500">{user?.email}</div>
+          <div className="text-[10px] text-slate-500">{user?.email}{me ? ` · ${me.roleLabel}` : ""}</div>
         </div>
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 py-4">
-        {NAV.map((section) => (
+        {NAV.map((section) => ({ ...section, items: section.items.filter((i) => !(i as { area?: string }).area || !me || me.can[(i as { area: string }).area]) }))
+          .filter((section) => section.items.length > 0 && !needsSetup)
+          .map((section) => (
           <div key={section.label} className="mb-5">
             <div className="mb-1.5 px-2 text-[10px] font-bold uppercase tracking-widest text-slate-500">{section.label}</div>
             {section.items.map((item) => (
@@ -217,7 +240,13 @@ export default function AdminLayout() {
 
         <main className="flex-1 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6 lg:p-8">
           <div className="mx-auto max-w-7xl">
-            <Outlet />
+            {meLoading ? (
+              <div className="flex justify-center py-20"><Loader2 className="h-6 w-6 animate-spin text-slate-500" /></div>
+            ) : needsSetup ? (
+              <TwoStepSetup required onEnabled={() => { qc.invalidateQueries(); refetchMe(); }} />
+            ) : (
+              <Outlet />
+            )}
           </div>
         </main>
       </div>

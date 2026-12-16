@@ -341,10 +341,10 @@ export class DatabaseStorage implements IStorage {
       conditions.push(eq(vehicles.type, filters.type));
     }
     if (filters.minPrice) {
-      conditions.push(gte(vehicles.pricePerHour, filters.minPrice.toString()));
+      conditions.push(sql`COALESCE(${vehicles.pricePerDay}, ${vehicles.pricePerHour} * 8) >= ${filters.minPrice}`);
     }
     if (filters.maxPrice) {
-      conditions.push(lte(vehicles.pricePerHour, filters.maxPrice.toString()));
+      conditions.push(sql`COALESCE(${vehicles.pricePerDay}, ${vehicles.pricePerHour} * 8) <= ${filters.maxPrice}`);
     }
     if (filters.minSeats) {
       conditions.push(gte(vehicles.seats, filters.minSeats));

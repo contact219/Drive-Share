@@ -17,6 +17,8 @@ export default function Dashboard() {
     { to: "/admin/documents", icon: FileText, n: overview.pendingDocuments, label: overview.pendingDocuments === 1 ? "document to verify" : "documents to verify", tone: "amber" },
     { to: "/admin/documents", icon: AlertTriangle, n: overview.expiringDocuments, label: overview.expiringDocuments === 1 ? "document expired or expiring within 30 days" : "documents expired or expiring within 30 days", tone: "red" },
     { to: "/admin/service-areas", icon: MapPin, n: overview.activeAreas === 0 ? 1 : 0, label: "no active service areas — add your markets", tone: "amber" },
+    { to: "/admin/claims", icon: AlertTriangle, n: overview.openClaims ?? 0, label: overview.openClaims === 1 ? "damage claim to review" : "damage claims to review", tone: "amber" },
+    { to: "/admin/config", icon: AlertTriangle, n: overview.emailConfigured === false ? 1 : 0, label: "Email isn't set up: customers aren't getting booking emails or password resets", tone: "red" },
   ].filter((t) => t.n > 0) : [];
 
   return (
@@ -38,7 +40,7 @@ export default function Dashboard() {
           {tasks.map((t) => (
             <Link key={t.label} to={t.to} className={`group flex items-center gap-3 rounded-2xl border p-4 transition ${t.tone === "red" ? "border-red-500/25 bg-red-500/5 hover:bg-red-500/10" : "border-amber-400/25 bg-amber-500/5 hover:bg-amber-500/10"}`}>
               <t.icon className={`h-5 w-5 ${t.tone === "red" ? "text-red-300" : "text-amber-300"}`} />
-              <span className="flex-1 text-sm text-slate-200">{t.label.startsWith("no active") ? <b>{t.label}</b> : <><b className="text-white">{t.n}</b> {t.label}</>}</span>
+              <span className="flex-1 text-sm text-slate-200">{t.label.startsWith("no active") || t.label.startsWith("Email") ? <b>{t.label}</b> : <><b className="text-white">{t.n}</b> {t.label}</>}</span>
               <ArrowRight className="h-4 w-4 text-slate-500 transition group-hover:translate-x-0.5 group-hover:text-white" />
             </Link>
           ))}

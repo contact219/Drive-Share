@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { DollarSign, CalendarClock, LifeBuoy, Mail, Send, Save, Undo2 } from "lucide-react";
+import { DollarSign, CalendarClock, LifeBuoy, Mail, Send, Save, Undo2, ShieldCheck, Gift, ScanFace } from "lucide-react";
 import { adminGetConfig, adminSaveConfig, adminSendTestEmail, PlatformConfig } from "../../lib/api";
 import {
   PageHeader, Button, Spinner, Field, inputClass, ErrorBanner, useAdminUi, errMsg, Card, Toggle, Pill,
@@ -8,7 +8,10 @@ import {
 
 const money = (n: number) => `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-type Form = Omit<PlatformConfig, "smtpPassSet"> & { smtpPass: string };
+const SECRETS = ["smtpPass", "stripeSecretKey", "stripeWebhookSecret"] as const;
+const SET_FLAGS = ["smtpPassSet", "stripeSecretKeySet", "stripeWebhookSecretSet"];
+type Form = Omit<PlatformConfig, "smtpPassSet" | "stripeSecretKeySet" | "stripeWebhookSecretSet"> & { smtpPass: string; stripeSecretKey: string; stripeWebhookSecret: string };
+const blankSecrets = { smtpPass: "", stripeSecretKey: "", stripeWebhookSecret: "" };
 
 function Section({ icon: Icon, title, description, children }: { icon: React.ComponentType<{ className?: string }>; title: string; description: string; children: React.ReactNode }) {
   return (
@@ -29,11 +32,12 @@ export default function AdminConfigPage() {
   const [form, setForm] = useState<Form | null>(null);
   const [saveError, setSaveError] = useState("");
 
-  useEffect(() => { if (data) setForm({ ...data, smtpPass: "" }); }, [data]);
+  useEffect(() => { if (data) setForm({ ...data, ...blankSecrets }); }, [data]);
 
   const dirty = useMemo(() => {
     if (!data || !form) return false;
-    return form.smtpPass !== "" || (Object.keys(data) as (keyof PlatformConfig)[]).some((k) => k !== "smtpPassSet" && (form as any)[k] !== (data as any)[k]);
+    return SECRETS.some((k) => form[k] !== "") ||
+      (Object.keys(data) as (keyof PlatformConfig)[]).some((k) => !SET_FLAGS.includes(k) && !(SECRETS as readonly string[]).includes(k) && (form as any)[k] !== (data as any)[k]);
   }, [data, form]);
 
   const save = useMutation({
@@ -93,6 +97,51 @@ export default function AdminConfigPage() {
           </div>
         </Section>
 
+        <Section icon={ShieldCheck} title="Security & trips" description="Admin sign-in protection and damage claim rules.">
+          <div className="flex items-center justify-between rounded-xl border border-white/10 p-3">
+            <div>
+              <div className="text-sm font-semibold">Require two-step login for admins</div>
+              <div className="text-xs text-slate-500">Admins must set up an authenticator app before using the console. Strongly recommended.</div>
+            </div>
+            <Toggle checked={form.requireAdminTwoFactor} onChange={(v) => set("requireAdminTwoFactor", v)} label="Require two-step login for admins" />
+          </div>
+          <Field label="Damage claim window (hours after return)" className="mt-4 max-w-xs" hint="Hosts can file claims until this long after check-out">
+            <input {...num("claimWindowHours")} min={1} max={720} />
+          </Field>
+        </Section>
+
+        <Section icon={Gift} title="Referrals" description="Customers share an invite link from their profile.">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="New customer discount ($)" hint="Off their first trip"><input {...num("referralNewUserDiscount")} min={0} max={500} step="1" /></Field>
+            <Field label="Reward for the referrer ($)" hint="Added as credit after the friend's first completed trip"><input {...num("referralReferrerCredit")} min={0} max={500} step="1" /></Field>
+          </div>
+          <p className="mt-3 text-xs text-slate-500">Rush pays for referral discounts and credit; host payouts aren't reduced.</p>
+        </Section>
+
+        <Section icon={ScanFace} title="Automatic ID checks (Stripe Identity)" description="Renters scan their driver's license and take a selfie; Stripe confirms it in about a minute.">
+          <div className="mb-4">{data?.identityEnabled && data?.stripeSecretKeySet ? <Pill tone="green">On</Pill> : data?.stripeSecretKeySet ? <Pill tone="amber">Keys saved, turned off</Pill> : <Pill tone="slate">Not set up</Pill>}</div>
+          <ol className="mb-4 list-decimal space-y-1 pl-5 text-xs text-slate-400">
+            <li>In the Stripe dashboard, turn on Identity and copy your secret key (starts with sk_live_ or sk_test_).</li>
+            <li>Add a webhook endpoint for <code className="text-slate-200">{typeof window !== "undefined" ? window.location.origin : ""}/api/webhooks/stripe</code> with the events <code className="text-slate-200">identity.verification_session.*</code>, then copy its signing secret (whsec_…).</li>
+            <li>Paste both below, turn it on, and save.</li>
+          </ol>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Secret key" hint={data?.stripeSecretKeySet ? "Saved. Leave blank to keep it." : undefined}>
+              <input type="password" className={inputClass} value={form.stripeSecretKey} onChange={(e) => set("stripeSecretKey", e.target.value)} placeholder={data?.stripeSecretKeySet ? "••••••••" : "sk_live_…"} autoComplete="off" />
+            </Field>
+            <Field label="Webhook signing secret" hint={data?.stripeWebhookSecretSet ? "Saved. Leave blank to keep it." : undefined}>
+              <input type="password" className={inputClass} value={form.stripeWebhookSecret} onChange={(e) => set("stripeWebhookSecret", e.target.value)} placeholder={data?.stripeWebhookSecretSet ? "••••••••" : "whsec_…"} autoComplete="off" />
+            </Field>
+          </div>
+          <div className="mt-4 flex items-center justify-between rounded-xl border border-white/10 p-3">
+            <div>
+              <div className="text-sm font-semibold">Offer automatic ID checks</div>
+              <div className="text-xs text-slate-500">A verified ID lets renters book without waiting for a manual license review.</div>
+            </div>
+            <Toggle checked={form.identityEnabled} onChange={(v) => set("identityEnabled", v)} label="Offer automatic ID checks" />
+          </div>
+        </Section>
+
         <Section icon={LifeBuoy} title="Support" description="Where customer replies and support notifications go.">
           <Field label="Support email" className="max-w-md"><input type="email" className={inputClass} value={form.supportEmail} onChange={(e) => set("supportEmail", e.target.value)} placeholder="support@rush-enterprise.com" /></Field>
         </Section>
@@ -117,7 +166,7 @@ export default function AdminConfigPage() {
       {(dirty || saveError) && (
         <div className="fixed bottom-4 left-1/2 z-40 flex w-[min(640px,calc(100%-2rem))] -translate-x-1/2 items-center gap-3 rounded-2xl border border-white/15 bg-[#111827]/95 px-4 py-3 shadow-2xl backdrop-blur lg:left-[calc(50%+7rem)]">
           <div className="flex-1 text-sm">{saveError ? <ErrorBanner error={saveError} /> : <span className="text-slate-300">You have unsaved changes</span>}</div>
-          <Button icon={Undo2} onClick={() => { setForm({ ...data!, smtpPass: "" }); setSaveError(""); }}>Discard</Button>
+          <Button icon={Undo2} onClick={() => { setForm({ ...data!, ...blankSecrets }); setSaveError(""); }}>Discard</Button>
           <Button variant="primary" icon={Save} loading={save.isPending} onClick={() => save.mutate()}>Save changes</Button>
         </div>
       )}

@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { SlidersHorizontal, X } from "lucide-react";
-import { fetchVehicles, VehicleFilters, getFavorites, addFavorite, removeFavorite } from "../lib/api";
+import { fetchVehicles, VehicleFilters, getFavorites, addFavorite, removeFavorite, rates } from "../lib/api";
 import VehicleCard from "../components/VehicleCard";
 import { titleCase } from "../lib/format";
 import { useAuth } from "../lib/auth";
@@ -51,8 +51,8 @@ export default function Browse() {
 
   const vehicles = useMemo(() => {
     const arr = [...data];
-    if (sort === "price-low") arr.sort((a, b) => Number(a.pricePerHour) - Number(b.pricePerHour));
-    if (sort === "price-high") arr.sort((a, b) => Number(b.pricePerHour) - Number(a.pricePerHour));
+    if (sort === "price-low") arr.sort((a, b) => rates(a).daily - rates(b).daily);
+    if (sort === "price-high") arr.sort((a, b) => rates(b).daily - rates(a).daily);
     if (sort === "rating") arr.sort((a, b) => Number(b.rating) - Number(a.rating));
     return arr;
   }, [data, sort]);

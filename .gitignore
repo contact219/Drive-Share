@@ -38,3 +38,7 @@ yarn-error.*
 
 # Next.js build output
 .next/
+
+# Private uploads (trip photos, ID documents)
+uploads/inspections/
+uploads/documents/

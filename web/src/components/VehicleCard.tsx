@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { Star, Users, Fuel, Cog, Zap, Heart } from "lucide-react";
-import { Vehicle } from "../lib/api";
+import { Vehicle, rates } from "../lib/api";
 import { money, titleCase, cityFrom } from "../lib/format";
 
 interface VehicleCardProps {
@@ -47,7 +47,10 @@ export default function VehicleCard({ v, isFavorited, onToggleFavorite }: Vehicl
             <span className="flex items-center gap-1"><Cog className="h-3.5 w-3.5" /> {titleCase(v.transmission)}</span>
           </div>
           <div className="mt-4 flex items-baseline justify-between border-t border-white/10 pt-3">
-            <span><span className="text-lg font-extrabold text-brand-cyan">{money(v.pricePerHour)}</span><span className="text-xs text-slate-400">/hr</span></span>
+            <span>
+              <span className="text-lg font-extrabold text-brand-cyan">{money(rates(v).daily)}</span><span className="text-xs text-slate-400">/day</span>
+              <span className="ml-2 text-xs text-slate-500">{money(rates(v).hourly)}/hr</span>
+            </span>
             <span className="text-xs font-semibold text-slate-300 transition group-hover:text-brand-cyan">View →</span>
           </div>
         </div>

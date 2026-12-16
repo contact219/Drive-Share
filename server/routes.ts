@@ -16,7 +16,12 @@ import {
   createPayPalOrder,
   capturePayPalOrder,
   getPayPalClientId,
+  refundPayPalCapture,
 } from "./paypalClient";
+import { db } from "./db";
+import { userCredits } from "@shared/schema";
+import { buildQuote, isVehicleFree, QuoteError, hostPayoutFor } from "./pricing";
+import { changeTripStatus, markTripPaid, refundTrip, tripRole, TripChangeError } from "./trips";
 import {
   sendBookingConfirmationEmail,
   sendSupportNotificationEmail,
@@ -26,7 +31,10 @@ import {
   sendTripCompletedEmail,
   sendPasswordResetEmail,
 } from "./email";
-import { requireAuth, requireAdmin, signToken, type AuthenticatedRequest } from "./middleware";
+import { requireAuth, requireAdmin, signToken, verifyToken, forgetCachedUser, type AuthenticatedRequest } from "./middleware";
+import { loginResponse, registerSecurityRoutes } from "./security";
+import { notify, notifyAdmins } from "./notify";
+import { findUserByReferralCode, registerFeatureRoutes } from "./features";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { registerAdminRoutes, storeDocumentFile, DOCUMENT_TYPES } from "./admin";
 import { audit, getSettings } from "./platform";
@@ -54,7 +62,9 @@ const APP_BASE_URL = process.env.APP_BASE_URL || process.env.REPLIT_DEV_DOMAIN
   : "https://localhost:5000";
 
 export async function registerRoutes(app: Express): Promise<Server> {
+  registerSecurityRoutes(app);
   registerAdminRoutes(app);
+  registerFeatureRoutes(app);
 
   // ==================== PUBLIC ROUTES ====================
 
@@ -175,60 +185,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post("/api/trips/quote", async (req: Request, res: Response) => {
     try {
-      const { vehicleId, startDate, endDate, includeInsurance } = req.body;
-
+      const { vehicleId, startDate, endDate, includeInsurance, promoCode, useCredit } = req.body ?? {};
       if (!vehicleId || !startDate || !endDate) {
         return res.status(400).json({ error: "vehicleId, startDate, and endDate are required" });
       }
-
       const vehicle = await storage.getVehicle(vehicleId);
-      if (!vehicle) {
-        return res.status(404).json({ error: "Vehicle not found" });
+      if (!vehicle) return res.status(404).json({ error: "Vehicle not found" });
+
+      // Signed-in renters get their promo limits, referral welcome and credit balance applied.
+      let userId: string | null = null;
+      const auth = req.headers.authorization;
+      if (auth?.startsWith("Bearer ")) {
+        try { userId = verifyToken(auth.slice(7)).id; } catch { /* anonymous quote */ }
       }
 
       const start = new Date(startDate);
       const end = new Date(endDate);
-      if (isNaN(start.getTime()) || isNaN(end.getTime()) || end <= start) {
-        return res.status(400).json({ error: "Invalid date range" });
-      }
-
-      const hours = Math.ceil(
-        (end.getTime() - start.getTime()) / (1000 * 60 * 60),
-      );
-      const days = Math.max(1, Math.ceil(hours / 24));
-
-      const settings = getSettings();
-      if (hours < settings.minBookingHours) {
-        return res.status(400).json({ error: `Bookings must be at least ${settings.minBookingHours} hours` });
-      }
-      if (days > settings.maxBookingDays) {
-        return res.status(400).json({ error: `Bookings can be at most ${settings.maxBookingDays} days` });
-      }
-
-      const pricePerDay = parseFloat(vehicle.pricePerHour);
-      const baseCost = days * pricePerDay;
-      const insuranceCost = includeInsurance ? days * settings.insuranceRatePerDay : 0;
-      const serviceFee = baseCost * (settings.renterServiceFeePercent / 100);
-      const totalCost = baseCost + insuranceCost + serviceFee;
-
-      const isAvailable = await storage.checkAvailability(vehicleId, start, end);
-
-      res.json({
-        available: isAvailable,
-        hours,
-        days,
-        baseCost: baseCost.toFixed(2),
-        insuranceCost: insuranceCost.toFixed(2),
-        serviceFee: serviceFee.toFixed(2),
-        totalCost: totalCost.toFixed(2),
-        pricePerDay: pricePerDay.toFixed(2),
-        vehicle: {
-          id: vehicle.id,
-          name: vehicle.name,
-          imageUrl: vehicle.imageUrl,
-        },
-      });
+      const quote = await buildQuote({ vehicle, start, end, includeInsurance: !!includeInsurance, promoCode, userId, useCredit: !!useCredit });
+      quote.available = vehicle.isAvailable !== false && (await isVehicleFree(vehicleId, start, end));
+      res.json({ ...quote, vehicle: { id: vehicle.id, name: vehicle.name, imageUrl: vehicle.imageUrl } });
     } catch (error) {
+      if (error instanceof QuoteError) return res.status(error.status).json({ error: error.message });
       res.status(500).json({ error: "Failed to generate quote" });
     }
   });
@@ -237,7 +214,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post("/api/auth/register", async (req: Request, res: Response) => {
     try {
-      const { email, name, password } = req.body;
+      const { email, name, password, referralCode } = req.body;
 
       if (!email || !name || !password) {
         return res.status(400).json({ error: "Email, name, and password are required" });
@@ -253,11 +230,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const hashedPassword = await bcrypt.hash(password, 12);
-      const user = await storage.createUser({ email, name, password: hashedPassword });
+      let user = await storage.createUser({ email, name, password: hashedPassword });
 
-      const { password: _, ...userWithoutPassword } = user;
-      const token = signToken({ id: user.id, isAdmin: user.isAdmin ?? false, email: user.email });
-      res.status(201).json({ user: userWithoutPassword, token });
+      // Signed up through a friend's invite link.
+      if (typeof referralCode === "string" && referralCode.trim()) {
+        const referrer = await findUserByReferralCode(referralCode);
+        if (referrer && referrer.id !== user.id) {
+          user = (await storage.updateUser(user.id, { referredBy: referrer.id } as any)) ?? user;
+        }
+      }
+
+      res.status(201).json(loginResponse(user));
     } catch (error) {
       res.status(500).json({ error: "Failed to register user" });
     }
@@ -282,9 +265,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(401).json({ error: "Invalid credentials" });
       }
 
-      const { password: _, ...userWithoutPassword } = user;
-      const token = signToken({ id: user.id, isAdmin: user.isAdmin ?? false, email: user.email });
-      res.json({ user: userWithoutPassword, token });
+      res.json(loginResponse(user));
     } catch (error) {
       res.status(500).json({ error: "Failed to login" });
     }
@@ -358,9 +339,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
 
-      const { password: _, ...userWithoutPassword } = user;
-      const authToken = signToken({ id: user.id, isAdmin: user.isAdmin ?? false, email: user.email });
-      res.json({ user: userWithoutPassword, token: authToken });
+      res.json(loginResponse(user));
     } catch (error) {
       res.status(500).json({ error: "Social authentication failed" });
     }
@@ -413,7 +392,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const baseUrl = process.env.APP_BASE_URL ||
           (process.env.REPLIT_DEV_DOMAIN ? `https://${process.env.REPLIT_DEV_DOMAIN}` : "");
         const resetLink = `${baseUrl}/reset-password?token=${token}`;
-        await sendPasswordResetEmail(user.email, user.name, resetLink, token);
+        await sendPasswordResetEmail(user.email, user.name, resetLink);
       }
 
       res.json({
@@ -467,124 +446,85 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Book a trip. The price is always calculated here; anything the browser sends about cost is ignored.
   app.post("/api/trips", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const rawBody = { ...req.body };
-      if (typeof rawBody.startDate === "string") rawBody.startDate = new Date(rawBody.startDate);
-      if (typeof rawBody.endDate === "string") rawBody.endDate = new Date(rawBody.endDate);
-      const tripData = insertTripSchema.parse(rawBody);
-
-      if (tripData.userId !== req.user!.id && !req.user!.isAdmin) {
-        return res.status(403).json({ error: "Access denied" });
+      const { vehicleId, startDate, endDate, includeInsurance, promoCode, useCredit } = req.body ?? {};
+      if (!vehicleId || !startDate || !endDate) {
+        return res.status(400).json({ error: "vehicleId, startDate, and endDate are required" });
       }
+      const userId = req.user!.id;
+      const vehicle = await storage.getVehicle(vehicleId);
+      if (!vehicle || vehicle.isAvailable === false) return res.status(404).json({ error: "This car isn't available to book" });
 
       if (getSettings().requireDocumentsToBook) {
-        const docs = await storage.getUserDocuments(tripData.userId);
-        const hasLicense = docs.some(
+        const me = await storage.getUser(userId);
+        const docs = await storage.getUserDocuments(userId);
+        const hasLicense = me?.identityStatus === "verified" || docs.some(
           (d) => d.documentType === "drivers_license" && d.verificationStatus === "approved" &&
             (!d.expiryDate || new Date(d.expiryDate).getTime() > Date.now()),
         );
         if (!hasLicense) {
-          return res.status(403).json({ error: "Upload your driver's license in your profile and wait for approval before booking." });
+          return res.status(403).json({ error: "Verify your identity or upload your driver's license in your profile before booking.", code: "documents_required" });
         }
       }
 
-      const trip = await storage.createTrip(tripData);
-
-      try {
-        const renter = await storage.getUser(trip.userId);
-        const vehicle = await storage.getVehicle(trip.vehicleId);
-
-        if (renter && vehicle && renter.email) {
-          sendBookingConfirmationEmail(
-            renter.email,
-            renter.name,
-            vehicle.name,
-            trip.startDate.toISOString(),
-            trip.endDate.toISOString(),
-            Number(trip.totalCost),
-          ).catch((err) =>
-            console.error("Failed to send renter confirmation email:", err),
-          );
-
-          const owner = await getVehicleOwnerUser(vehicle.id);
-          if (owner && owner.email) {
-            sendNewBookingNotificationToOwner(
-              owner.email,
-              owner.name,
-              renter.name,
-              vehicle.name,
-              trip.startDate.toISOString(),
-              trip.endDate.toISOString(),
-              Number(trip.totalCost),
-            ).catch((err) =>
-              console.error("Failed to send owner notification email:", err),
-            );
-            storage.createNotification({
-              userId: owner.id,
-              type: "booking_request",
-              title: "New booking request",
-              body: renter.name + " requested to rent " + vehicle.name + ".",
-              link: "/host/bookings",
-            }).catch(() => {});
-          }
-        }
-      } catch (emailError) {
-        console.error("Email notification error (non-blocking):", emailError);
+      const start = new Date(startDate);
+      const end = new Date(endDate);
+      const quote = await buildQuote(
+        { vehicle, start, end, includeInsurance: !!includeInsurance, promoCode, userId, useCredit: !!useCredit },
+        { strictPromo: true },
+      );
+      if (!(await isVehicleFree(vehicleId, start, end))) {
+        return res.status(409).json({ error: "Someone just booked this car for those times. Try different dates." });
       }
 
-      res.status(201).json(trip);
+      const trip = await storage.createTrip({
+        userId,
+        vehicleId,
+        startDate: start,
+        endDate: end,
+        status: "awaiting_payment",
+        baseCost: quote.baseCost,
+        insuranceCost: quote.insuranceCost,
+        serviceFee: quote.serviceFee,
+        discountAmount: quote.discount?.amount ?? null,
+        promoCode: quote.discount?.code ?? null,
+        creditApplied: Number(quote.creditApplied) > 0 ? quote.creditApplied : null,
+        totalCost: quote.totalCost,
+        pickupLocation: vehicle.locationAddress,
+      } as any);
+
+      if (Number(quote.creditApplied) > 0) {
+        await db.insert(userCredits).values({ userId, amount: (-Number(quote.creditApplied)).toFixed(2), reason: "trip_payment", tripId: trip.id });
+      }
+      // Fully covered by credit: nothing to pay.
+      if (Number(quote.totalCost) === 0) {
+        const paid = await markTripPaid(trip.id);
+        return res.status(201).json({ ...paid, paymentRequired: false });
+      }
+      res.status(201).json({ ...trip, paymentRequired: true });
     } catch (error) {
+      if (error instanceof QuoteError) return res.status(error.status).json({ error: error.message });
+      console.error("Create trip failed:", error);
       res.status(500).json({ error: "Failed to create trip" });
     }
   });
 
+  // Status changes only. Who may do what is decided in server/trips.ts.
   app.patch("/api/trips/:id", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const existingTrip = await storage.getTrip(req.params.id);
-      if (!existingTrip) {
-        return res.status(404).json({ error: "Trip not found" });
-      }
-      // Allowed: the renter who booked it, an admin, or the host who owns the car.
-      const isRenter = existingTrip.userId === req.user!.id;
-      let isHost = false;
-      if (!isRenter && !req.user!.isAdmin) {
-        const owner = await getVehicleOwnerUser(existingTrip.vehicleId);
-        isHost = !!owner && owner.id === req.user!.id;
-      }
-      if (!isRenter && !req.user!.isAdmin && !isHost) {
-        return res.status(403).json({ error: "Access denied" });
-      }
-
-      const trip = await storage.updateTrip(req.params.id, req.body);
-      if (!trip) {
-        return res.status(404).json({ error: "Trip not found" });
-      }
-
-      try {
-        const tripStatus = req.body.status;
-        if (tripStatus === "completed" || tripStatus === "accepted" || tripStatus === "declined" || tripStatus === "cancelled") {
-          const renter = await storage.getUser(trip.userId);
-          const vehicle = await storage.getVehicle(trip.vehicleId);
-          const owner = vehicle ? await getVehicleOwnerUser(vehicle.id) : null;
-          const vName = vehicle?.name || "the vehicle";
-          if (tripStatus === "completed") {
-            storage.createNotification({ userId: trip.userId, type: "trip_completed", title: "Trip completed", body: "Your trip with " + vName + " has ended. Leave a review!", link: "/trips" }).catch(() => {});
-            if (renter?.email) sendTripCompletedEmail(renter.email, renter.name, vName, owner?.name || "the host").catch(() => {});
-          } else if (tripStatus === "accepted") {
-            storage.createNotification({ userId: trip.userId, type: "booking_accepted", title: "Booking confirmed", body: "Your booking for " + vName + " was accepted.", link: "/trips" }).catch(() => {});
-          } else if (tripStatus === "declined") {
-            storage.createNotification({ userId: trip.userId, type: "booking_declined", title: "Booking declined", body: "Your booking for " + vName + " was declined.", link: "/trips" }).catch(() => {});
-          } else if (tripStatus === "cancelled" && owner) {
-            storage.createNotification({ userId: owner.id, type: "booking_cancelled", title: "Booking cancelled", body: (renter?.name || "A renter") + " cancelled their booking for " + vName + ".", link: "/host/bookings" }).catch(() => {});
-          }
-        }
-      } catch (notifErr) {
-        console.error("Notification error (non-blocking):", notifErr);
-      }
-
-      res.json(trip);
+      const trip = await storage.getTrip(req.params.id);
+      if (!trip) return res.status(404).json({ error: "Trip not found" });
+      const role = await tripRole(trip, req.user!);
+      if (!role) return res.status(403).json({ error: "Access denied" });
+      const next = String(req.body?.status ?? "");
+      if (!next) return res.status(400).json({ error: "status is required" });
+      const updated = await changeTripStatus(trip, next, role, { id: req.user!.id, email: req.user!.email });
+      res.json(updated);
     } catch (error) {
+      if (error instanceof TripChangeError) return res.status(error.status).json({ error: error.message });
+      console.error("Update trip failed:", error);
       res.status(500).json({ error: "Failed to update trip" });
     }
   });
@@ -606,10 +546,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Incoming bookings for a host's vehicles (read view)
   app.get("/api/owner/:ownerId/bookings", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      const me = await storage.getOwnerProfile(req.user!.id);
+      if (me?.id !== req.params.ownerId && !req.user!.isAdmin) {
+        return res.status(403).json({ error: "Access denied" });
+      }
       const owned = await storage.getOwnerVehicles(req.params.ownerId);
       const vehicleIds = new Set(owned.map((o) => o.vehicleId));
       const all = await storage.getAllTrips();
-      const mine = all.filter((t) => vehicleIds.has(t.vehicleId));
+      const mine = all.filter((t) => vehicleIds.has(t.vehicleId) && !["awaiting_payment", "expired"].includes(t.status));
       const enriched = await Promise.all(
         mine.map(async (t) => {
           const renter = await storage.getUser(t.userId);
@@ -617,6 +561,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             ...t,
             vehicle: (await storage.getVehicle(t.vehicleId)) || null,
             renterName: renter?.name || "Renter",
+            hostPayout: hostPayoutFor(t).toFixed(2),
           };
         }),
       );
@@ -772,6 +717,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         submittedAt: new Date(),
       });
 
+      await notifyAdmins("operations", {
+        type: "document_submitted", title: "New document to review",
+        body: `A ${String(documentType).replace(/_/g, " ")} was uploaded.`, link: "/admin/documents",
+      });
       res.status(201).json(doc);
     } catch (error) {
       res.status(500).json({ error: "Failed to upload document" });
@@ -1033,14 +982,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!mine || (ownerId && ownerId !== mine.id && !req.user!.isAdmin)) {
         return res.status(403).json({ error: "Become a host before listing a vehicle" });
       }
-      const required = ["brand", "model", "year", "type", "pricePerHour", "imageUrl", "seats", "fuelType", "transmission", "locationAddress"];
+      // Hosts set a daily rate and an hourly rate for shorter trips (defaults to daily ÷ 8).
+      if (vehicleData && (vehicleData.pricePerHour === undefined || vehicleData.pricePerHour === "") && vehicleData.pricePerDay) {
+        vehicleData.pricePerHour = (Number(vehicleData.pricePerDay) / 8).toFixed(2);
+      }
+      const required = ["brand", "model", "year", "type", "pricePerDay", "pricePerHour", "imageUrl", "seats", "fuelType", "transmission", "locationAddress"];
       const missing = required.filter((k) => vehicleData?.[k] === undefined || vehicleData?.[k] === "");
       if (missing.length) {
         return res.status(400).json({ error: `Missing: ${missing.join(", ")}` });
       }
       const price = Number(vehicleData.pricePerHour);
-      if (!Number.isFinite(price) || price <= 0) {
-        return res.status(400).json({ error: "Price must be greater than 0" });
+      const daily = Number(vehicleData.pricePerDay);
+      if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(daily) || daily <= 0) {
+        return res.status(400).json({ error: "Hourly and daily rates must be greater than 0" });
+      }
+      if (price > daily) {
+        return res.status(400).json({ error: "The hourly rate can't be more than the daily rate" });
       }
 
       const vehicle = await storage.createVehicle({
@@ -1050,6 +1007,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         year: Number(vehicleData.year),
         type: String(vehicleData.type).toLowerCase(),
         pricePerHour: price.toFixed(2),
+        pricePerDay: daily.toFixed(2),
         imageUrl: String(vehicleData.imageUrl),
         seats: Number(vehicleData.seats),
         fuelType: String(vehicleData.fuelType).toLowerCase(),
@@ -1073,6 +1031,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         status: "pending",
       });
 
+      await notifyAdmins("operations", {
+        type: "listing_submitted", title: "New listing to review",
+        body: `${vehicle.name} was submitted for review.`, link: "/admin/verifications",
+      });
       res.status(201).json({ vehicle, ownerVehicle });
     } catch (error) {
       console.error("create listing failed:", error);
@@ -1107,9 +1069,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       if (vehicleData && typeof vehicleData === "object") {
-        const editable = ["name", "pricePerHour", "imageUrl", "features", "locationAddress", "locationLat", "locationLng", "seats"];
+        const editable = ["name", "pricePerHour", "pricePerDay", "imageUrl", "features", "locationAddress", "locationLat", "locationLng", "seats"];
         const updates: Record<string, unknown> = {};
         for (const k of editable) if (k in vehicleData) updates[k] = vehicleData[k];
+        for (const k of ["pricePerHour", "pricePerDay"]) {
+          if (k in updates) {
+            const n = Number(updates[k]);
+            if (!Number.isFinite(n) || n <= 0) return res.status(400).json({ error: "Rates must be greater than 0" });
+            updates[k] = n.toFixed(2);
+          }
+        }
         if (Object.keys(updates).length) await storage.updateVehicle(listing.vehicleId, updates as any);
 
         // A rejected listing goes back into the review queue once the host edits it.
@@ -1215,6 +1184,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (trip.userId !== userId) {
           return res.status(403).json({ error: "Access denied" });
         }
+        if (trip.status !== "awaiting_payment") {
+          return res.status(409).json({ error: "This trip doesn't need payment" });
+        }
 
         const amount = parseFloat(trip.totalCost);
         if (isNaN(amount) || amount <= 0) {
@@ -1224,8 +1196,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const baseUrl = process.env.APP_BASE_URL || "https://rush-enterprise.com";
 
         const amountStr = amount.toFixed(2);
-        const platformFee = (amount * 0.1).toFixed(2);
-        const ownerPayout = (amount * 0.9).toFixed(2);
+        const payout = hostPayoutFor(trip);
+        const ownerPayout = payout.toFixed(2);
+        const platformFee = (amount - payout).toFixed(2);
 
         const { id: orderId, approvalUrl } = await createPayPalOrder(
           amountStr,
@@ -1281,18 +1254,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (payment.userId !== req.user!.id && !req.user!.isAdmin) {
           return res.status(403).json({ error: "Access denied" });
         }
+        // The order must be the one created for this payment and trip.
+        if (payment.paypalOrderId !== orderId || payment.tripId !== tripId) {
+          return res.status(400).json({ error: "Payment details don't match this trip" });
+        }
+        if (payment.status === "completed") return res.json({ success: true });
 
         const capture = await capturePayPalOrder(orderId);
-        const captureStatus = capture.purchase_units?.[0]?.payments?.captures?.[0]?.status;
+        const cap = capture.purchase_units?.[0]?.payments?.captures?.[0];
 
-        if (capture.status !== "COMPLETED" && captureStatus !== "COMPLETED") {
+        if (capture.status !== "COMPLETED" && cap?.status !== "COMPLETED") {
           return res.status(400).json({ error: `Payment capture status: ${capture.status}` });
         }
 
-        await storage.updatePayment(paymentId, { status: "completed" });
-        await storage.updateTrip(tripId, { status: "upcoming" });
+        await storage.updatePayment(paymentId, { status: "completed", paypalCaptureId: cap?.id ?? null } as any);
+        const trip = await markTripPaid(tripId);
 
-        res.json({ success: true });
+        res.json({ success: true, status: trip?.status });
       } catch (error: any) {
         res.status(500).json({ error: error.message || "Failed to capture payment" });
       }
@@ -1487,7 +1465,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         try {
           const recipientId = conv.participant1Id === senderId ? conv.participant2Id : conv.participant1Id;
           const senderUser = await storage.getUser(senderId);
-          await storage.createNotification({ userId: recipientId, type: "new_message", title: "New message", body: (senderUser ? senderUser.name + ": " : "") + content.slice(0, 80), link: "/messages/" + conversationId });
+          await notify(recipientId, { type: "new_message", title: "New message", body: (senderUser ? senderUser.name + ": " : "") + content.slice(0, 80), link: "/messages/" + conversationId });
         } catch {}
 
         const sender = await storage.getUser(senderId);
@@ -1676,7 +1654,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post("/api/admin/users", requireAdmin, async (req: Request, res: Response) => {
     try {
-      const { email, name, password, isAdmin } = req.body;
+      const { email, name, password, isAdmin, adminRole } = req.body;
 
       if (!email || !name || !password) {
         return res.status(400).json({ error: "Email, name, and password are required" });
@@ -1698,6 +1676,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         password: hashedPassword,
         isAdmin: isAdmin || false,
       });
+      if (isAdmin) {
+        await storage.updateUser(user.id, { adminRole: ["super", "operations", "support", "finance"].includes(adminRole) ? adminRole : "operations" } as any);
+      }
 
       const { password: _, ...userWithoutPassword } = user;
       await audit({ id: (req as AuthenticatedRequest).user!.id, email: (req as AuthenticatedRequest).user!.email }, "user.created", `Created ${isAdmin ? "admin" : "user"} account ${email}`, { type: "user", id: user.id });
@@ -1752,10 +1733,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (req.params.id === req.user!.id && safeUpdates.isAdmin === false) {
         return res.status(400).json({ error: "You can't remove your own admin access" });
       }
+      if (safeUpdates.isAdmin === true) {
+        const current = await storage.getUser(req.params.id);
+        if (!current?.adminRole) (safeUpdates as any).adminRole = "operations";
+      }
       const user = await storage.updateUser(req.params.id, safeUpdates as any);
       if (!user) {
         return res.status(404).json({ error: "User not found" });
       }
+      forgetCachedUser(user.id);
       const { password: _, ...userWithoutPassword } = user;
       const detail = "isAdmin" in safeUpdates
         ? `${safeUpdates.isAdmin ? "Granted" : "Removed"} admin access for ${user.email}`
@@ -1902,17 +1888,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/admin/payments/:id/refund", requireAdmin, async (req: Request, res: Response) => {
+  app.post("/api/admin/payments/:id/refund", requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const payment = await storage.updatePayment(req.params.id, { status: "refunded" });
+      const payment = await storage.getPayment(req.params.id);
       if (!payment) return res.status(404).json({ error: "Payment not found" });
-      if ((payment as any).tripId) {
-        await storage.updateTrip((payment as any).tripId, { status: "cancelled" });
+      if (payment.status === "refunded") return res.status(409).json({ error: "This payment was already refunded" });
+      const actorInfo = { id: req.user!.id, email: req.user!.email };
+      if (payment.paypalCaptureId) {
+        await refundPayPalCapture(payment.paypalCaptureId);
       }
-      await audit({ id: (req as AuthenticatedRequest).user!.id, email: (req as AuthenticatedRequest).user!.email }, "payment.refunded", `Marked payment ${payment.id} ($${payment.amount}) as refunded`, { type: "payment", id: payment.id });
-      res.json(payment);
-    } catch (error) {
-      res.status(500).json({ error: "Failed to process refund" });
+      const updated = await storage.updatePayment(payment.id, { status: "refunded" });
+      const trip = payment.tripId ? await storage.getTrip(payment.tripId) : undefined;
+      if (trip && !["cancelled", "declined", "completed"].includes(trip.status)) {
+        await storage.updateTrip(trip.id, { status: "cancelled" } as any);
+        await refundTrip({ ...trip, status: "cancelled" }, actorInfo, "Refunded by admin"); // returns any credit used
+      }
+      await audit(actorInfo, "payment.refunded",
+        `${payment.paypalCaptureId ? "Refunded via PayPal" : "Marked as refunded (no PayPal capture on file)"}: payment ${payment.id} ($${payment.amount})`,
+        { type: "payment", id: payment.id });
+      res.json(updated);
+    } catch (error: any) {
+      res.status(502).json({ error: error?.message || "Failed to process refund" });
     }
   });
 

@@ -27,8 +27,15 @@ async function send(to: string, subject: string, html: string) {
   });
 }
 
+/** Escapes text placed into email HTML (names and messages come from users). */
+export function esc(v: unknown): string {
+  return String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+}
+
+const BASE_URL = () => (process.env.APP_BASE_URL || "https://rush-enterprise.com").replace(/\/$/, "");
+
 function bookingCard(fields: { label: string; value: string }[]) {
-  return fields.map((f) => `<tr><td style="padding:6px 12px;color:#94a3b8;font-size:13px;">${f.label}</td><td style="padding:6px 12px;font-size:13px;font-weight:600;">${f.value}</td></tr>`).join("");
+  return fields.map((f) => `<tr><td style="padding:6px 12px;color:#94a3b8;font-size:13px;">${f.label}</td><td style="padding:6px 12px;font-size:13px;font-weight:600;">${esc(f.value)}</td></tr>`).join("");
 }
 
 function fmt(iso: string) {
@@ -42,7 +49,7 @@ function wrap(title: string, body: string) {
 <div style="font-size:22px;font-weight:900;color:#07090f;letter-spacing:-0.5px;">Rush</div>
 </div>
 <div style="padding:28px 32px;">
-<h2 style="margin:0 0 16px;font-size:18px;font-weight:800;">${title}</h2>
+<h2 style="margin:0 0 16px;font-size:18px;font-weight:800;">${esc(title)}</h2>
 ${body}
 </div>
 <div style="padding:16px 32px;border-top:1px solid rgba(255,255,255,0.07);font-size:12px;color:#475569;text-align:center;">
@@ -57,7 +64,7 @@ export async function sendBookingConfirmationEmail(
 ) {
   await send(to, `Booking confirmed — ${vehicleName}`, wrap(
     "Your booking is confirmed!",
-    `<p style="color:#94a3b8;margin:0 0 16px;">Hi ${name}, your reservation has been confirmed.</p>
+    `<p style="color:#94a3b8;margin:0 0 16px;">Hi ${esc(name)}, your reservation has been confirmed.</p>
 <table style="width:100%;border-collapse:collapse;background:rgba(255,255,255,0.03);border-radius:12px;overflow:hidden;margin-bottom:16px;">
 ${bookingCard([
   { label: "Vehicle", value: vehicleName },
@@ -65,25 +72,25 @@ ${bookingCard([
   { label: "Return",  value: fmt(endDate) },
   { label: "Total",   value: `$${totalCost.toFixed(2)}` },
 ])}</table>
-<p style="color:#94a3b8;font-size:13px;margin:0;">Questions? Reply to this email or visit your <a href="https://rush-enterprise.com/trips" style="color:#22d3ee;">trips dashboard</a>.</p>`
+<p style="color:#94a3b8;font-size:13px;margin:0;">Questions? Reply to this email or visit your <a href="${BASE_URL()}/trips" style="color:#22d3ee;">trips dashboard</a>.</p>`
   ));
 }
 
 export async function sendNewBookingNotificationToOwner(
   to: string, ownerName: string, vehicleName: string,
-  renterName: string, startDate: string, endDate: string, totalCost: number
+  renterName: string, startDate: string, endDate: string, hostPayout: number
 ) {
-  await send(to, `New booking — ${vehicleName}`, wrap(
-    "You have a new booking!",
-    `<p style="color:#94a3b8;margin:0 0 16px;">Hi ${ownerName}, ${renterName} just booked your ${vehicleName}.</p>
+  await send(to, `New booking request — ${vehicleName}`, wrap(
+    "You have a new booking request",
+    `<p style="color:#94a3b8;margin:0 0 16px;">Hi ${esc(ownerName)}, ${esc(renterName)} just booked your ${esc(vehicleName)}.</p>
 <table style="width:100%;border-collapse:collapse;background:rgba(255,255,255,0.03);border-radius:12px;overflow:hidden;margin-bottom:16px;">
 ${bookingCard([
   { label: "Renter",  value: renterName },
   { label: "Pick-up", value: fmt(startDate) },
   { label: "Return",  value: fmt(endDate) },
-  { label: "Payout",  value: `$${(totalCost * 0.88).toFixed(2)}` },
+  { label: "Your payout", value: `$${hostPayout.toFixed(2)}` },
 ])}</table>
-<p style="color:#94a3b8;font-size:13px;">Manage bookings in your <a href="https://rush-enterprise.com/host/dashboard" style="color:#22d3ee;">host dashboard</a>.</p>`
+<p style="color:#94a3b8;font-size:13px;">Accept or decline it in <a href="${BASE_URL()}/host/bookings" style="color:#22d3ee;">your bookings</a>.</p>`
   ));
 }
 
@@ -92,8 +99,8 @@ export async function sendVehicleVerificationApprovedEmail(
 ) {
   await send(to, `Vehicle approved — ${vehicleName}`, wrap(
     "Your vehicle is live!",
-    `<p style="color:#94a3b8;margin:0 0 16px;">Hi ${ownerName}, <strong style="color:#f8fafc;">${vehicleName}</strong> has been approved and is now live on Rush.</p>
-<p style="color:#94a3b8;font-size:13px;">View your listing in your <a href="https://rush-enterprise.com/host/dashboard" style="color:#22d3ee;">host dashboard</a>.</p>`
+    `<p style="color:#94a3b8;margin:0 0 16px;">Hi ${esc(ownerName)}, <strong style="color:#f8fafc;">${esc(vehicleName)}</strong> has been approved and is now live on Rush.</p>
+<p style="color:#94a3b8;font-size:13px;">View your listing in your <a href="${BASE_URL()}/host/dashboard" style="color:#22d3ee;">host dashboard</a>.</p>`
   ));
 }
 
@@ -102,9 +109,9 @@ export async function sendVehicleVerificationRejectedEmail(
 ) {
   await send(to, `Vehicle update required — ${vehicleName}`, wrap(
     "Action required on your listing",
-    `<p style="color:#94a3b8;margin:0 0 16px;">Hi ${ownerName}, your vehicle <strong style="color:#f8fafc;">${vehicleName}</strong> requires attention.</p>
-${reason ? `<div style="background:rgba(239,68,68,0.1);border-left:3px solid #ef4444;padding:12px 16px;border-radius:8px;margin-bottom:16px;font-size:13px;">${reason}</div>` : ""}
-<p style="color:#94a3b8;font-size:13px;">Update your listing in your <a href="https://rush-enterprise.com/host/dashboard" style="color:#22d3ee;">host dashboard</a> and resubmit.</p>`
+    `<p style="color:#94a3b8;margin:0 0 16px;">Hi ${esc(ownerName)}, your vehicle <strong style="color:#f8fafc;">${esc(vehicleName)}</strong> requires attention.</p>
+${reason ? `<div style="background:rgba(239,68,68,0.1);border-left:3px solid #ef4444;padding:12px 16px;border-radius:8px;margin-bottom:16px;font-size:13px;">${esc(reason)}</div>` : ""}
+<p style="color:#94a3b8;font-size:13px;">Update your listing in your <a href="${BASE_URL()}/host/dashboard" style="color:#22d3ee;">host dashboard</a> and resubmit.</p>`
   ));
 }
 
@@ -113,18 +120,18 @@ export async function sendTripCompletedEmail(
 ) {
   await send(to, `Trip complete — ${vehicleName}`, wrap(
     "Thanks for riding with Rush!",
-    `<p style="color:#94a3b8;margin:0 0 16px;">Hi ${name}, your trip in the <strong style="color:#f8fafc;">${vehicleName}</strong> is complete.</p>
+    `<p style="color:#94a3b8;margin:0 0 16px;">Hi ${esc(name)}, your trip in the <strong style="color:#f8fafc;">${esc(vehicleName)}</strong> is complete.</p>
 <p style="color:#94a3b8;margin:0 0 16px;">Total charged: <strong style="color:#22d3ee;">$${totalCost.toFixed(2)}</strong></p>
-<p style="color:#94a3b8;font-size:13px;">Leave a review in your <a href="https://rush-enterprise.com/trips" style="color:#22d3ee;">trips dashboard</a>.</p>`
+<p style="color:#94a3b8;font-size:13px;">Leave a review in your <a href="${BASE_URL()}/trips" style="color:#22d3ee;">trips dashboard</a>.</p>`
   ));
 }
 
 export async function sendPasswordResetEmail(to: string, name: string, resetUrl: string) {
   await send(to, "Reset your Rush password", wrap(
     "Password reset request",
-    `<p style="color:#94a3b8;margin:0 0 16px;">Hi ${name}, we received a request to reset your password.</p>
+    `<p style="color:#94a3b8;margin:0 0 16px;">Hi ${esc(name)}, we received a request to reset your password.</p>
 <div style="text-align:center;margin:24px 0;">
-<a href="${resetUrl}" style="background:#22d3ee;color:#07090f;font-weight:700;padding:12px 28px;border-radius:10px;text-decoration:none;display:inline-block;">Reset password</a>
+<a href="${esc(resetUrl)}" style="background:#22d3ee;color:#07090f;font-weight:700;padding:12px 28px;border-radius:10px;text-decoration:none;display:inline-block;">Reset password</a>
 </div>
 <p style="color:#94a3b8;font-size:12px;text-align:center;">Link expires in 1 hour. If you didn't request this, ignore this email.</p>`
   ));
@@ -144,7 +151,7 @@ ${bookingCard([
 <div style="background:rgba(255,255,255,0.05);border-radius:12px;padding:16px;margin-bottom:16px;">
   <p style="color:#f8fafc;font-size:14px;margin:0;white-space:pre-wrap;">${message.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>
 </div>
-<p style="color:#94a3b8;font-size:13px;">Reply via the <a href="https://rush-enterprise.com/messages" style="color:#22d3ee;">messages inbox</a> or reply to this email.</p>`
+<p style="color:#94a3b8;font-size:13px;">Reply via the <a href="${BASE_URL()}/messages" style="color:#22d3ee;">messages inbox</a> or reply to this email.</p>`
   ));
 }
 
@@ -158,4 +165,23 @@ export async function sendTestEmail(to: string) {
     "Rush — test email",
     `<div style="font-family:system-ui,sans-serif;padding:24px"><h2>Email is working</h2><p>This test was sent from the Rush admin console.</p></div>`,
   );
+}
+
+/** Generic notification email (used for reminders, claims, ID checks and other alerts). */
+export async function sendNotificationEmail(to: string, name: string, title: string, body: string, link?: string) {
+  const url = link ? (link.startsWith("http") ? link : `${BASE_URL()}${link}`) : `${BASE_URL()}/notifications`;
+  await send(to, title, wrap(
+    title,
+    `<p style="color:#94a3b8;margin:0 0 16px;">Hi ${esc(name)},</p>
+<p style="color:#e2e8f0;margin:0 0 20px;font-size:14px;line-height:1.6;">${esc(body)}</p>
+<div style="text-align:center;margin:24px 0;">
+<a href="${esc(url)}" style="background:#22d3ee;color:#07090f;font-weight:700;padding:12px 28px;border-radius:10px;text-decoration:none;display:inline-block;">Open Rush</a>
+</div>
+<p style="color:#475569;font-size:12px;text-align:center;">You can change which emails you get in your profile.</p>`
+  ));
+}
+
+/** True when outgoing email is configured. */
+export function emailConfigured(): boolean {
+  return getSmtpConfig() !== null;
 }

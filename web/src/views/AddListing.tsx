@@ -16,7 +16,7 @@ export default function AddListing() {
   const [f, setF] = useState({
     name: "", brand: "", model: "", year: new Date().getFullYear(),
     type: "sedan", seats: 5, fuelType: "gas", transmission: "automatic",
-    pricePerHour: "", locationAddress: "",
+    pricePerDay: "", pricePerHour: "", locationAddress: "",
   });
   const [features, setFeatures] = useState<string[]>([]);
   const [imageUrl, setImageUrl] = useState("");
@@ -40,7 +40,7 @@ export default function AddListing() {
       const data: VehicleInput = {
         name: f.name || `${f.brand} ${f.model}`.trim(),
         brand: f.brand, model: f.model, year: Number(f.year), type: f.type,
-        pricePerHour: String(f.pricePerHour), imageUrl, seats: Number(f.seats),
+        pricePerDay: String(f.pricePerDay), pricePerHour: String(f.pricePerHour || (Number(f.pricePerDay) / 8).toFixed(2)), imageUrl, seats: Number(f.seats),
         fuelType: f.fuelType, transmission: f.transmission, features,
         locationAddress: f.locationAddress,
       };
@@ -53,7 +53,8 @@ export default function AddListing() {
   if (isLoading) return <div className="container-rush py-20"><div className="panel h-96 animate-pulse bg-white/[0.03]" /></div>;
   if (!profile) { nav("/host/dashboard"); return null; }
 
-  const valid = f.brand && f.model && f.pricePerHour && f.locationAddress && imageUrl;
+  const hourlyTooHigh = !!f.pricePerHour && !!f.pricePerDay && Number(f.pricePerHour) > Number(f.pricePerDay);
+  const valid = f.brand && f.model && f.pricePerDay && !hourlyTooHigh && f.locationAddress && imageUrl;
 
   const submit = (e: React.FormEvent) => { e.preventDefault(); setErr(""); if (valid) m.mutate(); else setErr("Please complete the required fields and add a photo."); };
 
@@ -99,11 +100,21 @@ export default function AddListing() {
         {/* Pricing & location */}
         <Section title="Pricing & location">
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Price per hour (USD)" required>
+            <Field label="Daily rate (USD)" required>
               <div className="flex items-center gap-2 field">
                 <span className="text-slate-400">$</span>
-                <input type="number" min={1} step="0.5" className="w-full bg-transparent outline-none" value={f.pricePerHour} onChange={(e) => set("pricePerHour", e.target.value)} placeholder="18" />
+                <input type="number" min={1} step="1" className="w-full bg-transparent outline-none" value={f.pricePerDay} onChange={(e) => set("pricePerDay", e.target.value)} placeholder="65" />
               </div>
+            </Field>
+            <Field label="Hourly rate for short trips (USD)">
+              <div className="flex items-center gap-2 field">
+                <span className="text-slate-400">$</span>
+                <input type="number" min={1} step="0.5" className="w-full bg-transparent outline-none" value={f.pricePerHour} onChange={(e) => set("pricePerHour", e.target.value)}
+                  placeholder={f.pricePerDay ? (Number(f.pricePerDay) / 8).toFixed(2) : "8"} />
+              </div>
+              <p className={`mt-1 text-xs ${hourlyTooHigh ? "text-red-300" : "text-slate-500"}`}>
+                {hourlyTooHigh ? "Can't be more than the daily rate." : "Leave blank to use the daily rate ÷ 8. A trip never costs more per day than the daily rate."}
+              </p>
             </Field>
             <Field label="Pickup location" required><input className="field" value={f.locationAddress} onChange={(e) => set("locationAddress", e.target.value)} placeholder="123 Main St, Austin, TX" /></Field>
           </div>

@@ -7,6 +7,8 @@ import * as fs from "fs";
 import * as path from "path";
 import { seedIfEmpty } from "./seedIfEmpty";
 import { ensurePlatformSchema } from "./platform";
+import { initPush } from "./notify";
+import { startJobs } from "./jobs";
 
 const app = express();
 const log = console.log;
@@ -79,6 +81,10 @@ function setupCors(app: express.Application) {
 }
 
 function setupBodyParsing(app: express.Application) {
+  // Never let secrets reach a response, whatever a route returns.
+  const HIDDEN = new Set(["password", "totpSecret", "totpRecoveryCodes", "identitySessionId", "documentData"]);
+  app.set("json replacer", (key: string, value: unknown) => (HIDDEN.has(key) ? undefined : value));
+
   app.use(
     express.json({
       limit: "15mb",
@@ -279,6 +285,7 @@ function configureExpoAndLanding(app: express.Application) {
   // Identity documents are private: they're served only through the
   // authenticated /api/documents/:id/file route, never as public static files.
   app.use("/uploads/documents", (_req, res) => res.status(404).end());
+  app.use("/uploads/inspections", (_req, res) => res.status(404).end());
   app.use("/uploads", express.static(path.resolve(process.cwd(), "uploads")));
   app.use(express.static(path.resolve(process.cwd(), "static-build")));
 
@@ -312,6 +319,7 @@ function setupErrorHandler(app: express.Application) {
   configureExpoAndLanding(app);
 
   await ensurePlatformSchema();
+  await initPush();
   await seedIfEmpty();
 
   const server = await registerRoutes(app);
@@ -327,6 +335,7 @@ function setupErrorHandler(app: express.Application) {
     },
     () => {
       log(`express server serving on port ${port}`);
+      startJobs();
     },
   );
 })();

@@ -4,6 +4,7 @@ import { Car, Plus, Pencil, Trash2, Eye, EyeOff, ImagePlus, Loader2, X } from "l
 import {
   adminGetVehicles, adminCreateVehicle, adminUpdateVehicle, adminDeleteVehicle, adminBulkVehicles,
   adminGetUsers, uploadVehicleImage, AdminVehicle, AdminVehicleInput,
+  rates,
 } from "../../lib/api";
 import { money, titleCase, cityFrom } from "../../lib/format";
 import {
@@ -161,7 +162,7 @@ export default function AdminVehiclesPage() {
                             : <span className="text-xs text-slate-500">Rush fleet</span>}
                         </td>
                         <td className="px-4 py-3 text-slate-400">{cityFrom(v.locationAddress)}</td>
-                        <td className="px-4 py-3 font-semibold text-brand-cyan">{money(v.pricePerHour)}<span className="text-xs font-normal text-slate-500">/day</span></td>
+                        <td className="px-4 py-3 font-semibold text-brand-cyan">{money(rates(v).daily)}<span className="text-xs font-normal text-slate-500">/day</span><div className="text-xs font-normal text-slate-500">{money(rates(v).hourly)}/hr</div></td>
                         <td className="px-4 py-3"><StatusPill status={st.status} label={st.label} />{v.tripCount > 0 && <span className="ml-2 text-xs text-slate-500">{v.tripCount} trips</span>}</td>
                         <td className="px-4 py-3">
                           <div className="flex items-center justify-end gap-1.5">
@@ -200,7 +201,7 @@ function VehicleEditor({ vehicle, onClose, onSaved }: { vehicle: AdminVehicle | 
     brand: vehicle?.brand ?? "", model: vehicle?.model ?? "", name: vehicle?.name ?? "",
     year: String(vehicle?.year ?? new Date().getFullYear()), type: vehicle?.type ?? "sedan",
     seats: String(vehicle?.seats ?? 5), fuelType: vehicle?.fuelType ?? "gas", transmission: vehicle?.transmission ?? "automatic",
-    pricePerHour: vehicle ? String(Number(vehicle.pricePerHour)) : "", locationAddress: vehicle?.locationAddress ?? "",
+    pricePerDay: vehicle ? String(rates(vehicle).daily) : "", pricePerHour: vehicle ? String(Number(vehicle.pricePerHour)) : "", locationAddress: vehicle?.locationAddress ?? "",
     locationLat: vehicle?.locationLat ?? "", locationLng: vehicle?.locationLng ?? "",
     imageUrl: vehicle?.imageUrl ?? "", features: vehicle?.features ?? [] as string[],
     ownerUserId: "", publish: true,
@@ -217,7 +218,7 @@ function VehicleEditor({ vehicle, onClose, onSaved }: { vehicle: AdminVehicle | 
       const payload: AdminVehicleInput = {
         brand: form.brand, model: form.model, name: form.name.trim() || undefined, year: Number(form.year), type: form.type,
         seats: Number(form.seats), fuelType: form.fuelType, transmission: form.transmission,
-        pricePerHour: form.pricePerHour, locationAddress: form.locationAddress,
+        pricePerDay: form.pricePerDay, pricePerHour: form.pricePerHour || (Number(form.pricePerDay) / 8).toFixed(2), locationAddress: form.locationAddress,
         locationLat: form.locationLat || null, locationLng: form.locationLng || null,
         imageUrl: form.imageUrl, features: form.features,
       };
@@ -238,7 +239,7 @@ function VehicleEditor({ vehicle, onClose, onSaved }: { vehicle: AdminVehicle | 
   }
 
   const toggleFeature = (f: string) => set("features", form.features.includes(f) ? form.features.filter((x) => x !== f) : [...form.features, f]);
-  const missing = !form.brand || !form.model || !form.pricePerHour || !form.locationAddress || !form.imageUrl;
+  const missing = !form.brand || !form.model || !form.pricePerDay || !form.locationAddress || !form.imageUrl;
 
   return (
     <Drawer
@@ -276,7 +277,8 @@ function VehicleEditor({ vehicle, onClose, onSaved }: { vehicle: AdminVehicle | 
           <Field label="Seats"><input className={inputClass} type="number" min={1} max={15} value={form.seats} onChange={(e) => set("seats", e.target.value)} /></Field>
           <Field label="Fuel"><select className={inputClass} value={form.fuelType} onChange={(e) => set("fuelType", e.target.value)}>{FUELS.map((t) => <option key={t} value={t}>{titleCase(t)}</option>)}</select></Field>
           <Field label="Transmission"><select className={inputClass} value={form.transmission} onChange={(e) => set("transmission", e.target.value)}><option value="automatic">Automatic</option><option value="manual">Manual</option></select></Field>
-          <Field label="Daily rate (USD) *"><input className={inputClass} type="number" min={1} step="0.01" value={form.pricePerHour} onChange={(e) => set("pricePerHour", e.target.value)} placeholder="65" /></Field>
+          <Field label="Daily rate (USD) *"><input className={inputClass} type="number" min={1} step="0.01" value={form.pricePerDay} onChange={(e) => set("pricePerDay", e.target.value)} placeholder="65" /></Field>
+          <Field label="Hourly rate (USD)" hint="Blank = daily ÷ 8"><input className={inputClass} type="number" min={1} step="0.01" value={form.pricePerHour} onChange={(e) => set("pricePerHour", e.target.value)} placeholder={form.pricePerDay ? (Number(form.pricePerDay) / 8).toFixed(2) : "8"} /></Field>
         </div>
 
         <Field label="Pickup address *"><input className={inputClass} value={form.locationAddress} onChange={(e) => set("locationAddress", e.target.value)} placeholder="1200 Main St, Dallas, TX" /></Field>

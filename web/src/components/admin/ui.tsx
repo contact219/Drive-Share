@@ -65,6 +65,7 @@ const STATUS_TONE: Record<string, Tone> = {
   pending: "amber", review: "amber", upcoming: "cyan", expiring: "amber",
   rejected: "red", cancelled: "red", expired: "red", refunded: "violet",
   paused: "slate", hidden: "slate", inactive: "slate",
+  awaiting_payment: "amber", declined: "red", open: "amber", under_review: "cyan", denied: "red", paid: "green", closed: "slate", failed: "red",
 };
 
 export function Pill({ tone = "slate", children, icon: Icon }: { tone?: Tone; children: React.ReactNode; icon?: React.ComponentType<{ className?: string }> }) {

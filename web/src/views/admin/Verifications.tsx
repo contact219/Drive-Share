@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ShieldCheck, BadgeCheck, XCircle, RotateCcw, FileText, Mail, Phone, Clock } from "lucide-react";
-import { adminGetVerifications, adminVerifyDecision, Verification, DOCUMENT_TYPES } from "../../lib/api";
+import { adminGetVerifications, adminVerifyDecision, Verification, DOCUMENT_TYPES, rates } from "../../lib/api";
 import { money, titleCase } from "../../lib/format";
 import {
   PageHeader, Button, StatusPill, Tabs, Spinner, EmptyState, Drawer, Field, inputClass,
@@ -80,7 +80,7 @@ export default function AdminVerificationsPage() {
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="truncate font-bold text-white">{v.vehicle?.name ?? "Vehicle removed"}</div>
-                          <div className="text-xs text-slate-400">{v.vehicle ? `${v.vehicle.year} · ${titleCase(v.vehicle.type)} · ${money(v.vehicle.pricePerHour)}/day` : "—"}</div>
+                          <div className="text-xs text-slate-400">{v.vehicle ? `${v.vehicle.year} · ${titleCase(v.vehicle.type)} · ${money(rates(v.vehicle).daily)}/day` : "—"}</div>
                         </div>
                         <StatusPill status={v.status} />
                       </div>
@@ -166,7 +166,7 @@ function ReviewDrawer({ v, onClose }: { v: Verification; onClose: () => void }) 
                   ["Make / model", `${vehicle.brand} ${vehicle.model}`], ["Year", vehicle.year],
                   ["Type", titleCase(vehicle.type)], ["Seats", vehicle.seats],
                   ["Fuel", titleCase(vehicle.fuelType)], ["Transmission", titleCase(vehicle.transmission)],
-                  ["Daily rate", money(vehicle.pricePerHour)], ["Pickup", vehicle.locationAddress],
+                  ["Rates", `${money(rates(vehicle).daily)}/day · ${money(rates(vehicle).hourly)}/hr`], ["Pickup", vehicle.locationAddress],
                 ].map(([k, val]) => (<div key={String(k)}><dt className="text-xs text-slate-500">{k}</dt><dd className="text-slate-200">{val}</dd></div>))}
               </dl>
               {vehicle.features?.length > 0 && (

@@ -1,6 +1,6 @@
 import { useSearchParams, Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Clock, CreditCard, MapPin, CalendarDays, Loader2, Car } from "lucide-react";
+import { CheckCircle2, Clock, MapPin, CalendarDays, Loader2, Car, Camera, XCircle } from "lucide-react";
 import { getMyTrips, cancelTrip, Trip } from "../lib/api";
 import { money } from "../lib/format";
 
@@ -17,9 +17,9 @@ export default function Trips() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["my-trips"] }),
   });
 
-  const upcoming = trips.filter((t) => ["pending", "upcoming", "confirmed", "active"].includes(t.status));
+  const upcoming = trips.filter((t) => ["awaiting_payment", "pending", "upcoming", "confirmed", "active"].includes(t.status));
   const past = trips.filter((t) => t.status === "completed");
-  const cancelled = trips.filter((t) => t.status === "cancelled");
+  const cancelled = trips.filter((t) => ["cancelled", "declined", "expired"].includes(t.status));
 
   return (
     <div className="container-rush py-10">
@@ -29,8 +29,8 @@ export default function Trips() {
         <div className="mt-5 flex items-center gap-3 rounded-2xl border border-emerald-400/30 bg-emerald-500/10 px-5 py-4">
           <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-300" />
           <div>
-            <div className="font-semibold text-emerald-200">Reservation requested!</div>
-            <div className="text-sm text-emerald-200/80">Complete payment to confirm your trip — the payment step is coming soon.</div>
+            <div className="font-semibold text-emerald-200">You're booked!</div>
+            <div className="text-sm text-emerald-200/80">We've sent the details to the host. You'll get a notification when they confirm (instant-book cars are confirmed already).</div>
           </div>
           <button onClick={() => { params.delete("booked"); setParams(params); }} className="ml-auto text-sm text-emerald-200/70 hover:text-white">Dismiss</button>
         </div>
@@ -49,7 +49,7 @@ export default function Trips() {
         <div className="mt-8 space-y-10">
           <Group title="Upcoming" trips={upcoming} onCancel={(id) => cancel.mutate(id)} canceling={cancel.isPending} />
           <Group title="Past" trips={past} />
-          <Group title="Cancelled" trips={cancelled} muted />
+          <Group title="Cancelled & declined" trips={cancelled} muted />
         </div>
       )}
     </div>
@@ -72,7 +72,7 @@ function Group({ title, trips, onCancel, canceling, muted }: {
 
 function TripCard({ t, onCancel, canceling, muted }: { t: Trip; onCancel?: (id: string) => void; canceling?: boolean; muted?: boolean }) {
   const v = t.vehicle;
-  const pending = t.status === "pending";
+  const handover = ["upcoming", "confirmed", "active", "completed"].includes(t.status);
   return (
     <div className={`panel overflow-hidden ${muted ? "opacity-60" : ""}`}>
       <div className="flex gap-4 p-4">
@@ -91,13 +91,13 @@ function TripCard({ t, onCancel, canceling, muted }: { t: Trip; onCancel?: (id: 
       <div className="flex items-center justify-between border-t border-white/10 px-4 py-3">
         <span className="text-sm"><span className="text-slate-400">Total </span><span className="font-extrabold text-brand-cyan">{money(t.totalCost)}</span></span>
         <div className="flex items-center gap-2">
-          {pending && (
-            <button disabled title="Payment coming soon" className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-400">
-              <CreditCard className="h-3.5 w-3.5" /> Pay now (soon)
-            </button>
+          {handover && (
+            <Link to={`/trips/${t.id}/handover`} className="inline-flex items-center gap-1.5 rounded-full border border-brand-cyan/30 bg-brand-cyan/10 px-3 py-1.5 text-xs font-semibold text-brand-cyan hover:bg-brand-cyan/20">
+              <Camera className="h-3.5 w-3.5" /> {t.status === "active" ? "Check out" : t.status === "completed" ? "Trip photos" : "Check in"}
+            </Link>
           )}
-          {onCancel && (t.status === "pending" || t.status === "upcoming") && (
-            <button onClick={() => { if (confirm("Cancel this trip?")) onCancel(t.id); }} disabled={canceling}
+          {onCancel && ["awaiting_payment", "pending", "upcoming", "confirmed"].includes(t.status) && new Date(t.startDate) > new Date() && (
+            <button onClick={() => { if (confirm(t.status === "awaiting_payment" ? "Release these dates?" : "Cancel this trip? Any payment is refunded to your original payment method.")) onCancel(t.id); }} disabled={canceling}
               className="inline-flex items-center gap-1 rounded-full border border-red-400/20 bg-red-500/10 px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/20">
               {canceling ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Cancel"}
             </button>
@@ -110,7 +110,10 @@ function TripCard({ t, onCancel, canceling, muted }: { t: Trip; onCancel?: (id: 
 
 function StatusBadge({ status }: { status: string }) {
   const map: Record<string, { tone: string; icon: any; label: string }> = {
-    pending: { tone: "bg-amber-500/15 text-amber-300 ring-amber-400/30", icon: Clock, label: "Payment pending" },
+    awaiting_payment: { tone: "bg-amber-500/15 text-amber-300 ring-amber-400/30", icon: Clock, label: "Payment not finished" },
+    pending: { tone: "bg-amber-500/15 text-amber-300 ring-amber-400/30", icon: Clock, label: "Waiting for host" },
+    declined: { tone: "bg-white/5 text-slate-400 ring-white/15", icon: XCircle, label: "Declined by host" },
+    expired: { tone: "bg-white/5 text-slate-400 ring-white/15", icon: Clock, label: "Expired" },
     upcoming: { tone: "bg-brand-cyan/15 text-brand-cyan ring-brand-cyan/30", icon: CalendarDays, label: "Upcoming" },
     confirmed: { tone: "bg-brand-cyan/15 text-brand-cyan ring-brand-cyan/30", icon: CheckCircle2, label: "Confirmed" },
     active: { tone: "bg-emerald-500/15 text-emerald-300 ring-emerald-400/30", icon: Car, label: "Active" },

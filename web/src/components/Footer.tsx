@@ -1,6 +1,9 @@
 import { Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { getCities } from "../lib/api";
 
 export default function Footer() {
+  const { data: cities = [] } = useQuery({ queryKey: ["cities"], queryFn: getCities, staleTime: 3_600_000 });
   return (
     <footer className="mt-24 border-t border-white/10 bg-ink-850">
       <div className="container-rush grid grid-cols-2 gap-8 py-12 lg:grid-cols-4 lg:gap-10 lg:py-14">
@@ -18,6 +21,10 @@ export default function Footer() {
             <li><Link to="/cars?type=suv" className="hover:text-white">SUVs</Link></li>
             <li><Link to="/cars?type=sports" className="hover:text-white">Sports cars</Link></li>
             <li><Link to="/cars?fuelType=electric" className="hover:text-white">Electric</Link></li>
+            {cities.slice(0, 6).map((c) => (
+              <li key={c.slug}><Link to={`/cars/in/${c.slug}`} className="hover:text-white">Cars in {c.city}</Link></li>
+            ))}
+            <li><Link to="/locations" className="hover:text-white">All locations</Link></li>
           </ul>
         </div>
         <div>

@@ -1,12 +1,17 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
-import { Loader2 } from "lucide-react";
+import { Loader2, ShieldCheck, Gift } from "lucide-react";
 import { useGoogleLogin } from "@react-oauth/google";
-import { login, register, socialAuth } from "../lib/api";
+import { useQuery } from "@tanstack/react-query";
+import { login, register, socialAuth, verifyMfa, getReferralInvite, AuthResult } from "../lib/api";
 import { useAuth } from "../lib/auth";
 
 export default function Login() {
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [params] = useSearchParams();
+  const ref = (params.get("ref") || "").trim().toUpperCase();
+  const [mode, setMode] = useState<"login" | "register">(params.get("mode") === "signup" || ref ? "register" : "login");
+  const [mfa, setMfa] = useState<{ token: string; email: string } | null>(null);
+  const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -15,7 +20,7 @@ export default function Login() {
   const [googleBusy, setGoogleBusy] = useState(false);
   const { applyAuth, signedIn } = useAuth();
   const nav = useNavigate();
-  const [params] = useSearchParams();
+  const { data: invite } = useQuery({ queryKey: ["invite", ref], queryFn: () => getReferralInvite(ref), enabled: !!ref, retry: false });
   const next = params.get("next") || "/";
 
   useEffect(() => {
@@ -26,11 +31,31 @@ export default function Login() {
     e.preventDefault();
     setErr(""); setBusy(true);
     try {
-      const res = mode === "login" ? await login(email, password) : await register(name, email, password);
-      applyAuth(res.user, res.token);
+      const res = mode === "login" ? await login(email, password) : await register(name, email, password, ref || undefined);
+      finish(res);
     } catch (e: any) {
       setErr(e.message || "Something went wrong");
       setBusy(false);
+    }
+  };
+
+  /** Signed in, or (admins with two-step login) on to the code screen. */
+  function finish(res: AuthResult) {
+    if (res.mfaRequired) { setMfa({ token: res.mfaToken, email: res.email }); setBusy(false); return; }
+    applyAuth(res.user, res.token);
+  }
+
+  const submitCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mfa) return;
+    setErr(""); setBusy(true);
+    try {
+      const res = await verifyMfa(mfa.token, code);
+      applyAuth(res.user, res.token);
+    } catch (e: any) {
+      setErr(e.message || "That code didn't work");
+      setBusy(false);
+      if (/timed out/i.test(e.message || "")) { setMfa(null); setCode(""); }
     }
   };
 
@@ -39,7 +64,8 @@ export default function Login() {
       setErr(""); setGoogleBusy(true);
       try {
         const res = await socialAuth("google", tokenResponse.access_token);
-        applyAuth(res.user, res.token);
+        finish(res);
+        setGoogleBusy(false);
       } catch (e: any) {
         setErr(e.message || "Google sign-in failed");
         setGoogleBusy(false);
@@ -51,6 +77,30 @@ export default function Login() {
     scope: "email profile",
   });
 
+  if (mfa) {
+    return (
+      <div className="container-rush flex min-h-[78vh] items-center justify-center py-12">
+        <div className="w-full max-w-md">
+          <div className="mb-6 text-center">
+            <ShieldCheck className="mx-auto h-10 w-10 text-brand-cyan" />
+            <h1 className="mt-4 text-2xl font-extrabold">Two-step login</h1>
+            <p className="mt-1 text-sm text-slate-400">Enter the 6-digit code from your authenticator app for {mfa.email}.</p>
+          </div>
+          <form onSubmit={submitCode} className="panel space-y-4 p-7">
+            <input className="field text-center text-2xl tracking-[0.4em]" inputMode="numeric" autoComplete="one-time-code" autoFocus
+              placeholder="000000" value={code} onChange={(e) => setCode(e.target.value.replace(/[^0-9a-zA-Z-]/g, "").slice(0, 11))} aria-label="Authenticator code" />
+            <p className="text-xs text-slate-500">Lost your phone? Enter one of your recovery codes instead (like a1b2c-3d4e5).</p>
+            {err && <p className="rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{err}</p>}
+            <button disabled={busy || code.length < 6} className="btn-primary w-full py-3.5 disabled:opacity-60">
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : "Verify"}
+            </button>
+            <button type="button" onClick={() => { setMfa(null); setCode(""); setErr(""); }} className="w-full text-sm text-slate-400 hover:text-white">Back to sign in</button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="container-rush flex min-h-[78vh] items-center justify-center py-12">
       <div className="w-full max-w-md">
@@ -60,6 +110,12 @@ export default function Login() {
           <p className="mt-1 text-sm text-slate-400">{mode === "login" ? "Sign in to book your next drive." : "Join Rush to rent and host cars."}</p>
         </div>
 
+        {mode === "register" && invite && (
+          <div className="mb-4 flex items-center gap-3 rounded-2xl border border-emerald-400/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+            <Gift className="h-5 w-5 shrink-0" />
+            <span>{invite.firstName} invited you. You'll get ${invite.discount} off your first trip.</span>
+          </div>
+        )}
         <div className="panel p-7 space-y-4">
           {/* Google sign-in */}
           <button

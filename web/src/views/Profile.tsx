@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Check, User, Upload, Trash2, ExternalLink, FileText, ShieldCheck, Camera } from "lucide-react";
 import { updateProfile, getUserDocuments, uploadUserDocument, deleteUserDocument, uploadAvatar, openDocumentFile, UserOwnDocument } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { IdentityCard, ReferralCard, NotificationsCard } from "../components/ProfileExtras";
 
 const AVATAR_COLORS = [
   { bg: "bg-brand-cyan/20", text: "text-brand-cyan", ring: "ring-brand-cyan" },
@@ -259,7 +260,10 @@ export default function Profile() {
             )}
           </div>
         </div>
+        <IdentityCard />
         {user && <DocSection userId={user.id} />}
+        <ReferralCard />
+        <NotificationsCard />
         <div className="mt-6 rounded-xl border border-white/10 bg-white/[0.02] p-5">
           <div className="flex items-center gap-2 text-sm text-slate-400">
             <User className="h-4 w-4" />

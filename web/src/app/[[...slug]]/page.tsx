@@ -1,10 +1,17 @@
 import type { Metadata } from "next";
 import ClientApp from "./ClientApp";
+import { SITE_URL, apiGet, type CityMeta } from "../../lib/site";
+
+type Params = { params: { slug?: string[] } };
+
+const citySlugOf = (slug?: string[]) => (slug?.[0] === "cars" && slug[1] === "in" && slug[2] ? slug[2] : null);
 
 // The admin console installs as its own app ("Rush Admin") with its own icon and start page.
-export function generateMetadata({ params }: { params: { slug?: string[] } }): Metadata {
+// City pages get their own title, description and canonical URL for search engines.
+export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const isAdmin = params.slug?.[0] === "admin";
-  return {
+  const base: Metadata = {
+    metadataBase: new URL(SITE_URL),
     manifest: isAdmin ? "/admin.webmanifest" : "/manifest.webmanifest",
     appleWebApp: { capable: true, title: isAdmin ? "Rush Admin" : "Rush", statusBarStyle: "black" },
     icons: {
@@ -12,8 +19,47 @@ export function generateMetadata({ params }: { params: { slug?: string[] } }): M
       apple: isAdmin ? "/icons/admin-apple-touch-icon.png" : "/icons/apple-touch-icon.png",
     },
   };
+  if (isAdmin) return { ...base, robots: { index: false, follow: false } };
+
+  const slug = citySlugOf(params.slug);
+  if (slug) {
+    const c = await apiGet<CityMeta>(`/cities/${slug}`);
+    if (c) {
+      const title = `Car rental in ${c.city}, ${c.stateCode} from local hosts | Rush`;
+      const description = `Rent ${c.carCount > 0 ? `${c.carCount} cars` : "cars"} from trusted local hosts in ${c.city}, ${c.state}${c.fromDaily ? `, from $${Math.round(Number(c.fromDaily))}/day` : ""}. Hourly or daily, insurance options, free cancellation before pickup.`;
+      return {
+        ...base, title, description,
+        alternates: { canonical: `/cars/in/${c.slug}` },
+        openGraph: { title, description, url: `/cars/in/${c.slug}`, siteName: "Rush", type: "website" },
+      };
+    }
+  }
+  if (params.slug?.[0] === "locations") {
+    return { ...base, title: "Rush locations: cities where you can rent cars", description: "Every city where you can rent a car from a local host on Rush.", alternates: { canonical: "/locations" } };
+  }
+  return base;
 }
 
-export default function CatchAllPage() {
-  return <ClientApp />;
+export default async function CatchAllPage({ params }: Params) {
+  const slug = citySlugOf(params.slug);
+  const c = slug ? await apiGet<CityMeta>(`/cities/${slug}`) : null;
+  return (
+    <>
+      {c && (
+        <script
+          type="application/ld+json"
+          // Structured data so search engines understand the city page.
+          dangerouslySetInnerHTML={{ __html: JSON.stringify({
+            "@context": "https://schema.org",
+            "@type": "AutoRental",
+            name: `Rush car rental in ${c.city}`,
+            url: `${SITE_URL}/cars/in/${c.slug}`,
+            areaServed: { "@type": "City", name: c.city, containedInPlace: { "@type": "State", name: c.state } },
+            ...(c.fromDaily ? { priceRange: `From $${Math.round(Number(c.fromDaily))}/day` } : {}),
+          }).replace(/</g, "\\u003c") }}
+        />
+      )}
+      <ClientApp />
+    </>
+  );
 }

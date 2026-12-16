@@ -19,6 +19,18 @@ export const users = pgTable("users", {
   isOwner: boolean("is_owner").default(false),
   notificationPrefs: jsonb("notification_prefs").$type<{ push: boolean; email: boolean; sms: boolean }>().default({ push: true, email: true, sms: false }),
   defaultLocation: jsonb("default_location").$type<{ lat: number; lng: number; address: string }>(),
+  /** Admin permission level: super | operations | support | finance. Only meaningful when isAdmin. */
+  adminRole: text("admin_role"),
+  /** Two-step login (authenticator app). The secret is stored encrypted. */
+  totpSecret: text("totp_secret"),
+  totpEnabled: boolean("totp_enabled").default(false),
+  totpRecoveryCodes: jsonb("totp_recovery_codes").$type<string[]>(),
+  referralCode: text("referral_code").unique(),
+  referredBy: varchar("referred_by"),
+  /** Automated ID check (Stripe Identity): none | pending | verified | failed */
+  identityStatus: text("identity_status").default("none"),
+  identitySessionId: text("identity_session_id"),
+  identityVerifiedAt: timestamp("identity_verified_at"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -38,6 +50,8 @@ export const vehicles = pgTable("vehicles", {
   year: integer("year").notNull(),
   type: text("type").notNull(),
   pricePerHour: decimal("price_per_hour", { precision: 10, scale: 2 }).notNull(),
+  /** Most a renter pays for any 24 hours. Short trips are charged by the hour up to this cap. */
+  pricePerDay: decimal("price_per_day", { precision: 10, scale: 2 }),
   imageUrl: text("image_url").notNull(),
   rating: decimal("rating", { precision: 2, scale: 1 }).default("4.5"),
   reviewCount: integer("review_count").default(0),
@@ -73,6 +87,10 @@ export const trips = pgTable("trips", {
   serviceFee: decimal("service_fee", { precision: 10, scale: 2 }),
   discountAmount: decimal("discount_amount", { precision: 10, scale: 2 }),
   promoCode: text("promo_code"),
+  creditApplied: decimal("credit_applied", { precision: 10, scale: 2 }),
+  checkedInAt: timestamp("checked_in_at"),
+  checkedOutAt: timestamp("checked_out_at"),
+  reminderSentAt: timestamp("reminder_sent_at"),
   pickupLocation: text("pickup_location").notNull(),
   hasReview: boolean("has_review").default(false),
   createdAt: timestamp("created_at").defaultNow(),
@@ -296,6 +314,7 @@ export const payments = pgTable("payments", {
   tripId: varchar("trip_id").notNull().references(() => trips.id),
   userId: varchar("user_id").notNull().references(() => users.id),
   paypalOrderId: text("paypal_order_id"),
+  paypalCaptureId: text("paypal_capture_id"),
   amount: decimal("amount", { precision: 10, scale: 2 }).notNull(),
   platformFee: decimal("platform_fee", { precision: 10, scale: 2 }),
   ownerPayout: decimal("owner_payout", { precision: 10, scale: 2 }),
@@ -356,6 +375,9 @@ export const userDocuments = pgTable("user_documents", {
   expiryDate: timestamp("expiry_date"),
   submittedAt: timestamp("submitted_at").defaultNow(),
   reviewedAt: timestamp("reviewed_at"),
+  expiryReminder30At: timestamp("expiry_reminder_30_at"),
+  expiryReminder7At: timestamp("expiry_reminder_7_at"),
+  expiredNoticeAt: timestamp("expired_notice_at"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -639,3 +661,87 @@ export const auditLogs = pgTable("audit_logs", {
   createdAt: timestamp("created_at").defaultNow(),
 });
 export type AuditLog = typeof auditLogs.$inferSelect;
+
+// ── Web push subscriptions (installed app / browser notifications) ───────
+export const pushSubscriptions = pgTable("push_subscriptions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  endpoint: text("endpoint").notNull().unique(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  userAgent: text("user_agent"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+export type PushSubscription = typeof pushSubscriptions.$inferSelect;
+
+// ── Trip check-in / check-out inspections ─────────────────────────────────
+export type InspectionPhoto = { file: string; label: string };
+export const tripInspections = pgTable("trip_inspections", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tripId: varchar("trip_id").notNull().references(() => trips.id, { onDelete: "cascade" }),
+  phase: text("phase").notNull(), // check_in | check_out
+  submittedBy: varchar("submitted_by").notNull().references(() => users.id),
+  submitterRole: text("submitter_role").notNull(), // renter | host | admin
+  photos: jsonb("photos").$type<InspectionPhoto[]>().notNull().default([]),
+  odometer: integer("odometer"),
+  fuelLevel: integer("fuel_level"), // percent 0-100 (battery for EVs)
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+export type TripInspection = typeof tripInspections.$inferSelect;
+
+// ── Damage claims ─────────────────────────────────────────────────────────
+export type ClaimEvent = { at: string; byId: string; byName: string; role: string; kind: string; text: string };
+export const damageClaims = pgTable("damage_claims", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tripId: varchar("trip_id").notNull().references(() => trips.id),
+  vehicleId: varchar("vehicle_id").notNull().references(() => vehicles.id),
+  filedBy: varchar("filed_by").notNull().references(() => users.id),
+  againstUserId: varchar("against_user_id").references(() => users.id),
+  category: text("category").notNull().default("damage"), // damage | cleaning | fuel | late_return | other
+  description: text("description").notNull(),
+  amountRequested: decimal("amount_requested", { precision: 10, scale: 2 }).notNull(),
+  amountApproved: decimal("amount_approved", { precision: 10, scale: 2 }),
+  photos: jsonb("photos").$type<InspectionPhoto[]>().notNull().default([]),
+  status: text("status").notNull().default("open"), // open | under_review | approved | denied | paid | closed
+  events: jsonb("events").$type<ClaimEvent[]>().notNull().default([]),
+  reviewedBy: varchar("reviewed_by"),
+  resolvedAt: timestamp("resolved_at"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+export type DamageClaim = typeof damageClaims.$inferSelect;
+
+// ── Promo codes ───────────────────────────────────────────────────────────
+export const promoCodes = pgTable("promo_codes", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  code: text("code").notNull().unique(),
+  description: text("description"),
+  discountType: text("discount_type").notNull(), // percent | fixed
+  amount: decimal("amount", { precision: 10, scale: 2 }).notNull(),
+  maxDiscount: decimal("max_discount", { precision: 10, scale: 2 }),
+  minTripTotal: decimal("min_trip_total", { precision: 10, scale: 2 }),
+  startsAt: timestamp("starts_at"),
+  endsAt: timestamp("ends_at"),
+  maxRedemptions: integer("max_redemptions"),
+  perUserLimit: integer("per_user_limit").default(1),
+  firstTripOnly: boolean("first_trip_only").default(false),
+  isActive: boolean("is_active").notNull().default(true),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+export type PromoCode = typeof promoCodes.$inferSelect;
+
+// ── Account credit ledger (referral rewards, goodwill credit) ─────────────
+export const userCredits = pgTable("user_credits", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  amount: decimal("amount", { precision: 10, scale: 2 }).notNull(), // + earned, - spent
+  reason: text("reason").notNull(), // referral_reward | referral_welcome | trip_payment | trip_refund | admin_adjustment
+  tripId: varchar("trip_id"),
+  note: text("note"),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+export type UserCredit = typeof userCredits.$inferSelect;

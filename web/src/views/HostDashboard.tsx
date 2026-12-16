@@ -6,6 +6,7 @@ import {
   getOwnerProfile, createOwnerProfile, getOwnerListings,
   updateListingStatus, deleteListing, OwnerListing,
   getOwnerBookings, HostBooking, setTripStatus,
+  rates,
 } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { money, titleCase, cityFrom } from "../lib/format";
@@ -207,7 +208,7 @@ function ListingRow({ l, busy, onActivate, onPause, onDelete }: {
             <h3 className="truncate font-bold">{v?.name || "Vehicle"}</h3>
             <p className="text-xs text-slate-400">{v ? `${titleCase(v.type)} · ${cityFrom(v.locationAddress)}` : ""}</p>
           </div>
-          <span className="shrink-0 text-sm font-extrabold text-brand-cyan">{v ? `${money(v.pricePerHour)}/day` : ""}</span>
+          <span className="shrink-0 text-sm font-extrabold text-brand-cyan">{v ? `${money(rates(v).daily)}/day` : ""}</span>
         </div>
 
         <div className="mt-2 flex flex-wrap gap-2">

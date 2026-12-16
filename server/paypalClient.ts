@@ -113,3 +113,18 @@ export function getPayPalClientId(): string {
   if (!clientId) throw new Error('PAYPAL_CLIENT_ID is not set');
   return clientId;
 }
+
+/** Refunds a captured payment in full (or `amountUSD` of it). Returns PayPal's refund id. */
+export async function refundPayPalCapture(captureId: string, amountUSD?: string): Promise<{ id: string; status: string }> {
+  const accessToken = await getAccessToken();
+  const response = await fetch(`${PAYPAL_BASE_URL}/v2/payments/captures/${captureId}/refund`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify(amountUSD ? { amount: { currency_code: 'USD', value: amountUSD } } : {}),
+  });
+  if (!response.ok) {
+    const err = await response.text();
+    throw new Error(`PayPal refund failed: ${err}`);
+  }
+  return response.json() as Promise<{ id: string; status: string }>;
+}

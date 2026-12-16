@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Star, Users, Fuel, Cog, Calendar, MapPin, ShieldCheck, Check, ChevronLeft, BadgeCheck } from "lucide-react";
-import { fetchVehicle, fetchReviews, quoteTrip } from "../lib/api";
+import { Star, Users, Fuel, Cog, Calendar, MapPin, ShieldCheck, Check, ChevronLeft, BadgeCheck, Tag, Wallet, X } from "lucide-react";
+import { fetchVehicle, fetchReviews, quoteTrip, rates } from "../lib/api";
 import { money, titleCase, cityFrom } from "../lib/format";
 import { useAuth } from "../lib/auth";
 
@@ -16,21 +16,25 @@ export default function VehicleDetail() {
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [insurance, setInsurance] = useState(true);
+  const [promoInput, setPromoInput] = useState("");
+  const [promo, setPromo] = useState("");
+  const [useCredit, setUseCredit] = useState(true);
 
   const datesValid = !!start && !!end && new Date(end) > new Date(start);
   const toISO = (s: string) => new Date(s).toISOString();
 
   const { data: quote, isFetching: quoting } = useQuery({
-    queryKey: ["quote", id, start, end, insurance],
-    queryFn: () => quoteTrip(id, toISO(start), toISO(end), insurance),
+    queryKey: ["quote", id, start, end, insurance, promo, useCredit, signedIn],
+    queryFn: () => quoteTrip({ vehicleId: id, startDate: toISO(start), endDate: toISO(end), includeInsurance: insurance, promoCode: promo || undefined, useCredit }),
     enabled: datesValid,
+    retry: false,
   });
 
   // booking now goes to checkout page; createTrip is called there
   const goToCheckout = () => {
     if (!signedIn) { nav("/login?next=" + encodeURIComponent(`/cars/${id}`)); return; }
     nav(`/checkout/${id}`, {
-      state: { quote, start: toISO(start), end: toISO(end), vehicle: v, insurance },
+      state: { quote, start: toISO(start), end: toISO(end), vehicle: v, insurance, promoCode: quote?.discount && quote.discount.code !== "REFERRAL" ? quote.discount.code : "", useCredit },
     });
   };
 
@@ -38,7 +42,7 @@ export default function VehicleDetail() {
     return <div className="container-rush py-20"><div className="panel h-96 animate-pulse bg-white/[0.03]" /></div>;
   }
 
-  const rate = Number(v.pricePerHour);
+  const { hourly, daily } = rates(v);
 
   const book = goToCheckout;
 
@@ -129,9 +133,10 @@ export default function VehicleDetail() {
         <aside>
           <div className="panel sticky top-20 p-6 shadow-card">
             <div className="flex items-baseline gap-1">
-              <span className="text-3xl font-black text-brand-cyan">{money(rate)}</span>
-              <span className="text-slate-400">/ hour</span>
+              <span className="text-3xl font-black text-brand-cyan">{money(daily)}</span>
+              <span className="text-slate-400">/ day</span>
             </div>
+            <p className="mt-1 text-xs text-slate-400">Shorter trips: {money(hourly)} / hour, never more than the daily rate</p>
 
             <div className="mt-5 space-y-3">
               <label className="block">
@@ -146,6 +151,25 @@ export default function VehicleDetail() {
                 <input type="checkbox" checked={insurance} onChange={(e) => setInsurance(e.target.checked)} className="h-4 w-4 accent-cyan-400" />
                 <span className="text-slate-200">Add insurance protection</span>
               </label>
+              {promo ? (
+                <div className="flex items-center justify-between rounded-xl border border-brand-cyan/30 bg-brand-cyan/10 px-4 py-2.5 text-sm">
+                  <span className="flex items-center gap-2 font-semibold text-brand-cyan"><Tag className="h-4 w-4" /> {promo}</span>
+                  <button onClick={() => { setPromo(""); setPromoInput(""); }} aria-label="Remove promo code" className="text-slate-400 hover:text-white"><X className="h-4 w-4" /></button>
+                </div>
+              ) : (
+                <form onSubmit={(e) => { e.preventDefault(); setPromo(promoInput.trim().toUpperCase()); }} className="flex gap-2">
+                  <input value={promoInput} onChange={(e) => setPromoInput(e.target.value)} placeholder="Promo code" aria-label="Promo code" className="field flex-1 uppercase" />
+                  <button disabled={!promoInput.trim()} className="btn-ghost px-4 text-sm disabled:opacity-50">Apply</button>
+                </form>
+              )}
+              {promo && quote?.promoError && <p className="text-xs text-amber-300">{quote.promoError}</p>}
+              {signedIn && quote && Number(quote.creditAvailable) > 0 && (
+                <label className="flex items-center gap-2.5 rounded-xl bg-white/5 px-4 py-3 text-sm">
+                  <input type="checkbox" checked={useCredit} onChange={(e) => setUseCredit(e.target.checked)} className="h-4 w-4 accent-cyan-400" />
+                  <Wallet className="h-4 w-4 text-brand-cyan" />
+                  <span className="text-slate-200">Use my {money(quote.creditAvailable)} Rush credit</span>
+                </label>
+              )}
             </div>
 
             {datesValid && quote?.available === false && (
@@ -154,9 +178,11 @@ export default function VehicleDetail() {
 
             {datesValid && quote && quote.available && (
               <div className="mt-5 space-y-2 border-t border-white/10 pt-4 text-sm">
-                <Row label={`Trip (${quote.hours} hr)`} value={money(quote.baseCost)} />
+                <Row label={tripLabel(quote.hours, quote.dailyRate, quote.hourlyRate)} value={money(quote.baseCost)} />
+                {quote.discount && <Row label={quote.discount.label} value={`−${money(quote.discount.amount)}`} accent />}
                 {Number(quote.insuranceCost) > 0 && <Row label="Insurance" value={money(quote.insuranceCost)} />}
                 <Row label="Service fee" value={money(quote.serviceFee)} />
+                {Number(quote.creditApplied) > 0 && <Row label="Rush credit" value={`−${money(quote.creditApplied)}`} accent />}
                 <div className="mt-2 flex items-center justify-between border-t border-white/10 pt-3 text-base font-bold">
                   <span>Total</span><span className="text-brand-cyan">{money(quote.totalCost)}</span>
                 </div>
@@ -190,6 +216,17 @@ function Spec({ icon: Icon, label, value }: { icon: any; label: string; value: s
   );
 }
 
-function Row({ label, value }: { label: string; value: string }) {
-  return <div className="flex items-center justify-between text-slate-300"><span>{label}</span><span>{value}</span></div>;
+function Row({ label, value, accent }: { label: string; value: string; accent?: boolean }) {
+  return <div className={`flex items-center justify-between ${accent ? "text-emerald-300" : "text-slate-300"}`}><span>{label}</span><span>{value}</span></div>;
+}
+
+/** "1 day + 5 hr" style label for the trip line. */
+export function tripLabel(hours: number, dailyRate: string, hourlyRate: string) {
+  const days = Math.floor(hours / 24);
+  const rest = hours - days * 24;
+  const restCost = Math.min(rest * Number(hourlyRate), Number(dailyRate));
+  const parts: string[] = [];
+  if (days) parts.push(`${days} day${days === 1 ? "" : "s"} × ${money(dailyRate)}`);
+  if (rest) parts.push(restCost >= Number(dailyRate) && rest * Number(hourlyRate) > Number(dailyRate) ? `${rest} hr (capped at 1 day)` : `${rest} hr × ${money(hourlyRate)}`);
+  return parts.join(" + ") || "Trip";
 }

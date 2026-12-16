@@ -12,6 +12,7 @@ import * as path from "node:path";
 import { sql } from "drizzle-orm";
 import { db } from "./db";
 import { platformSettings, auditLogs, serviceAreas } from "@shared/schema";
+import { runMigrations } from "./migrations";
 
 // ── Settings ──────────────────────────────────────────────────────────────
 
@@ -28,6 +29,18 @@ export interface PlatformSettings {
   smtpUser: string;
   smtpPass: string;
   smtpFrom: string;
+  /** Admins must use two-step login (authenticator app). */
+  requireAdminTwoFactor: boolean;
+  /** Hours after a trip ends during which the host can file a damage claim. */
+  claimWindowHours: number;
+  /** Credit the referrer earns when a friend completes their first trip. */
+  referralReferrerCredit: number;
+  /** Discount a referred friend gets on their first trip. */
+  referralNewUserDiscount: number;
+  /** Automated ID checks with Stripe Identity. */
+  identityEnabled: boolean;
+  stripeSecretKey: string;
+  stripeWebhookSecret: string;
 }
 
 export const DEFAULT_SETTINGS: PlatformSettings = {
@@ -43,7 +56,17 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
   smtpUser: "",
   smtpPass: "",
   smtpFrom: "",
+  requireAdminTwoFactor: true,
+  claimWindowHours: 72,
+  referralReferrerCredit: 20,
+  referralNewUserDiscount: 15,
+  identityEnabled: false,
+  stripeSecretKey: "",
+  stripeWebhookSecret: "",
 };
+
+/** Settings that are never sent back to the browser. A blank value on save keeps the stored one. */
+export const SECRET_SETTINGS = ["smtpPass", "stripeSecretKey", "stripeWebhookSecret"] as const;
 
 type Rule = { kind: "number"; min: number; max: number } | { kind: "string"; max: number } | { kind: "boolean" };
 const RULES: Record<keyof PlatformSettings, Rule> = {
@@ -59,6 +82,13 @@ const RULES: Record<keyof PlatformSettings, Rule> = {
   smtpUser: { kind: "string", max: 200 },
   smtpPass: { kind: "string", max: 500 },
   smtpFrom: { kind: "string", max: 200 },
+  requireAdminTwoFactor: { kind: "boolean" },
+  claimWindowHours: { kind: "number", min: 1, max: 720 },
+  referralReferrerCredit: { kind: "number", min: 0, max: 500 },
+  referralNewUserDiscount: { kind: "number", min: 0, max: 500 },
+  identityEnabled: { kind: "boolean" },
+  stripeSecretKey: { kind: "string", max: 300 },
+  stripeWebhookSecret: { kind: "string", max: 300 },
 };
 
 let cache: PlatformSettings = { ...DEFAULT_SETTINGS };
@@ -111,10 +141,28 @@ export async function saveSettings(values: Partial<PlatformSettings>, updatedBy:
   return loadSettings();
 }
 
-/** Settings safe to send to the browser: the SMTP password is never returned. */
+/** Settings safe to send to the browser: secrets are replaced by "is it set" flags. */
 export function publicSettings(s: PlatformSettings = cache) {
-  const { smtpPass, ...rest } = s;
-  return { ...rest, smtpPassSet: Boolean(smtpPass) };
+  const { smtpPass, stripeSecretKey, stripeWebhookSecret, ...rest } = s;
+  return {
+    ...rest,
+    smtpPassSet: Boolean(smtpPass),
+    stripeSecretKeySet: Boolean(stripeSecretKey),
+    stripeWebhookSecretSet: Boolean(stripeWebhookSecret),
+  };
+}
+
+/** Internal values (keys, generated secrets) kept in platform_settings but never exposed as settings. */
+export async function getInternal<T>(key: string): Promise<T | undefined> {
+  const rows = await db.execute(sql`SELECT value FROM platform_settings WHERE key = ${"internal:" + key}`);
+  return (rows as any).rows?.[0]?.value as T | undefined;
+}
+
+export async function setInternal(key: string, value: unknown): Promise<void> {
+  await db
+    .insert(platformSettings)
+    .values({ key: "internal:" + key, value: value as any, updatedBy: "system" })
+    .onConflictDoUpdate({ target: platformSettings.key, set: { value: value as any, updatedAt: new Date() } });
 }
 
 // ── Audit log ─────────────────────────────────────────────────────────────
@@ -181,6 +229,7 @@ export async function ensurePlatformSchema(): Promise<void> {
       created_at timestamp DEFAULT now()
     )`);
 
+  await runMigrations();
   await importLegacyFiles();
   await loadSettings();
 }

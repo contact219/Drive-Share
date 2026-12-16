@@ -36,6 +36,13 @@ import AdminConfig from "./views/admin/Config";
 import AdminAuditLog from "./views/admin/AuditLog";
 import AdminSupport from "./views/admin/Support";
 import AdminServiceAreas from "./views/admin/ServiceAreas";
+import AdminClaims from "./views/admin/Claims";
+import AdminReports from "./views/admin/Reports";
+import AdminPromoCodes from "./views/admin/PromoCodes";
+import AdminSecurity from "./views/admin/Security";
+import Handover from "./views/Handover";
+import Claim from "./views/Claim";
+import City, { Locations } from "./views/City";
 
 function ScrollTop() {
   const { pathname } = useLocation();
@@ -73,6 +80,10 @@ export default function App() {
           <Route path="audit-log" element={<AdminAuditLog />} />
           <Route path="support" element={<AdminSupport />} />
           <Route path="service-areas" element={<AdminServiceAreas />} />
+          <Route path="claims" element={<AdminClaims />} />
+          <Route path="reports" element={<AdminReports />} />
+          <Route path="promo-codes" element={<AdminPromoCodes />} />
+          <Route path="security" element={<AdminSecurity />} />
         </Route>
 
         {/* Public + auth routes */}
@@ -81,6 +92,8 @@ export default function App() {
             <Routes>
               <Route path="/" element={<Home />} />
               <Route path="/cars" element={<Browse />} />
+              <Route path="/cars/in/:slug" element={<City />} />
+              <Route path="/locations" element={<Locations />} />
               <Route path="/cars/:id" element={<VehicleDetail />} />
               <Route path="/checkout/:vehicleId" element={<RequireAuth><Checkout /></RequireAuth>} />
               <Route path="/host" element={<Host />} />
@@ -88,6 +101,8 @@ export default function App() {
               <Route path="/host/new" element={<RequireAuth><AddListing /></RequireAuth>} />
               <Route path="/host/bookings" element={<RequireAuth><HostBookings /></RequireAuth>} />
               <Route path="/trips" element={<RequireAuth><Trips /></RequireAuth>} />
+              <Route path="/trips/:id/handover" element={<RequireAuth><Handover /></RequireAuth>} />
+              <Route path="/claims/:id" element={<RequireAuth><Claim /></RequireAuth>} />
               <Route path="/favorites" element={<RequireAuth><Favorites /></RequireAuth>} />
               <Route path="/messages" element={<RequireAuth><Conversations /></RequireAuth>} />
               <Route path="/messages/:id" element={<RequireAuth><Messages /></RequireAuth>} />

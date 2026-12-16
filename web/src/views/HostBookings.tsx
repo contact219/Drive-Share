@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  Loader2, CalendarDays, User, BadgeCheck, XCircle, MessageSquare, Car,
+  Loader2, CalendarDays, User, BadgeCheck, XCircle, MessageSquare, Car, Camera,
 } from "lucide-react";
 import { getOwnerProfile, getOwnerBookings, setTripStatus, HostBooking } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -16,6 +16,7 @@ const STATUS_TONE: Record<string, string> = {
   active:    "bg-brand-cyan/15 text-brand-cyan ring-brand-cyan/30",
   completed: "bg-emerald-500/15 text-emerald-300 ring-emerald-400/30",
   cancelled: "bg-white/5 text-slate-400 ring-white/15",
+  declined:  "bg-white/5 text-slate-400 ring-white/15",
 };
 
 function fmtRange(start: string, end: string) {
@@ -64,7 +65,7 @@ export default function HostBookings() {
 
   const pending   = bookings.filter((b) => b.status === "pending");
   const upcoming  = bookings.filter((b) => b.status === "upcoming" || b.status === "active");
-  const past      = bookings.filter((b) => b.status === "completed" || b.status === "cancelled");
+  const past      = bookings.filter((b) => ["completed", "cancelled", "declined"].includes(b.status));
 
   const tabMap: Record<Tab, HostBooking[]> = { pending, upcoming, past, all: bookings };
   const visible = tabMap[tab];
@@ -124,7 +125,7 @@ export default function HostBookings() {
               confirmingDecline={declining === b.id}
               onAccept={() => mut.mutate({ id: b.id, status: "upcoming" })}
               onDeclineClick={() => setDeclining(b.id)}
-              onDeclineConfirm={() => mut.mutate({ id: b.id, status: "cancelled" })}
+              onDeclineConfirm={() => mut.mutate({ id: b.id, status: "declined" })}
               onDeclineCancel={() => setDeclining(null)}
             />
           ))}
@@ -146,7 +147,7 @@ function BookingCard({
   onDeclineConfirm: () => void;
   onDeclineCancel: () => void;
 }) {
-  const statusLabel = b.status === "upcoming" ? "Accepted" : titleCase(b.status);
+  const statusLabel = b.status === "upcoming" ? "Accepted" : b.status === "active" ? "On trip" : titleCase(b.status);
 
   return (
     <div className={"panel p-5 flex flex-col gap-4 " + (b.status === "pending" ? "ring-1 ring-amber-400/20" : "")}>
@@ -172,8 +173,8 @@ function BookingCard({
 
       {/* Payout */}
       <div className="flex items-center justify-between border-t border-white/10 pt-3">
-        <span className="text-xs text-slate-400">Payout</span>
-        <span className="text-sm font-extrabold text-brand-cyan">{money(b.totalCost)}</span>
+        <span className="text-xs text-slate-400">Your payout</span>
+        <span className="text-sm font-extrabold text-brand-cyan">{money(b.hostPayout ?? b.totalCost)}</span>
       </div>
 
       {/* Actions */}
@@ -215,12 +216,16 @@ function BookingCard({
 
       {/* Message link for non-pending */}
       {b.status !== "pending" && (
-        <Link
-          to="/messages"
-          className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-300 transition"
-        >
-          <MessageSquare className="h-3.5 w-3.5" /> Message renter
-        </Link>
+        <div className="flex flex-wrap items-center gap-4">
+          {["upcoming", "confirmed", "active", "completed"].includes(b.status) && (
+            <Link to={`/trips/${b.id}/handover`} className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-cyan hover:underline">
+              <Camera className="h-3.5 w-3.5" /> {b.status === "completed" ? "Photos & claims" : "Check-in / out photos"}
+            </Link>
+          )}
+          <Link to="/messages" className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-300 transition">
+            <MessageSquare className="h-3.5 w-3.5" /> Message renter
+          </Link>
+        </div>
       )}
     </div>
   );

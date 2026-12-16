@@ -3,6 +3,7 @@ import { Bell, Check, CheckCheck, Loader2 } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { getNotifications, markNotificationRead, markAllNotificationsRead, type AppNotification } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import PushToggle from "../components/PushToggle";
 
 const TYPE_ICON: Record<string, string> = {
   booking_request: "📋",
@@ -86,6 +87,8 @@ export default function NotificationsPage() {
             </button>
           )}
         </div>
+
+        <div className="mb-6"><PushToggle compact /></div>
 
         {isLoading ? (
           <div className="flex justify-center py-20"><Loader2 className="h-6 w-6 animate-spin text-slate-500" /></div>

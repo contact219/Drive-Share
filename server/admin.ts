@@ -11,15 +11,17 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { z } from "zod";
 import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { notify as sendNotice } from "./notify";
+import { emailConfigured } from "./email";
 import { db } from "./db";
 import { storage } from "./storage";
 import {
   vehicles, users, trips, favorites, reviews, availabilitySlots, ownerProfiles,
   ownerVehicles, vehicleVerifications, userDocuments, serviceAreas, auditLogs, conversations,
 } from "@shared/schema";
-import { requireAdmin, requireAuth, type AuthenticatedRequest } from "./middleware";
+import { requireAdmin, requireAuth, isActiveAdmin, type AuthenticatedRequest } from "./middleware";
 import {
-  audit, getSettings, publicSettings, saveSettings, validateSettings,
+  audit, getSettings, publicSettings, saveSettings, validateSettings, SECRET_SETTINGS,
 } from "./platform";
 import {
   sendVehicleVerificationApprovedEmail, sendVehicleVerificationRejectedEmail, sendTestEmail,
@@ -86,11 +88,8 @@ function isFkViolation(error: any): boolean {
 }
 
 async function notify(userId: string, type: string, title: string, body: string, link?: string) {
-  try {
-    await storage.createNotification({ userId, type, title, body, link });
-  } catch (err) {
-    console.error("Failed to create notification:", err);
-  }
+  // Decisions on listings and documents also go out by email and push.
+  await sendNotice(userId, { type, title, body, link, email: true });
 }
 
 /** Ensures the user has an owner (host) profile and returns it. */
@@ -121,6 +120,7 @@ const vehicleFields = {
   year: z.coerce.number().int().min(1980, "must be 1980 or later").max(thisYear + 1, `must be ${thisYear + 1} or earlier`),
   type: z.string().trim().toLowerCase().pipe(z.enum(VEHICLE_TYPES, { message: `must be one of ${VEHICLE_TYPES.join(", ")}` })),
   pricePerHour: z.coerce.number().positive("must be greater than 0").max(10000).transform((n) => n.toFixed(2)),
+  pricePerDay: z.coerce.number().positive("must be greater than 0").max(50000).transform((n) => n.toFixed(2)),
   imageUrl: z.string().trim().min(1, "is required — upload a photo").max(1000),
   seats: z.coerce.number().int().min(1).max(15),
   fuelType: z.string().trim().toLowerCase().pipe(z.enum(FUEL_TYPES, { message: `must be one of ${FUEL_TYPES.join(", ")}` })),
@@ -167,11 +167,12 @@ export function registerAdminRoutes(app: Express) {
             (SELECT count(*) FROM vehicles WHERE is_available = false)::int AS "hiddenVehicles",
             (SELECT count(*) FROM vehicles)::int AS "totalVehicles",
             (SELECT count(*) FROM service_areas WHERE is_active = true)::int AS "activeAreas",
-            (SELECT count(*) FROM trips WHERE status IN ('pending','upcoming'))::int AS "openBookings"
+            (SELECT count(*) FROM trips WHERE status IN ('pending','upcoming'))::int AS "openBookings",
+            (SELECT count(*) FROM damage_claims WHERE status IN ('open','under_review'))::int AS "openClaims"
         `).then((r: any) => r.rows),
         db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(8),
       ]);
-      res.json({ ...counts, recentActivity: recent });
+      res.json({ ...counts, emailConfigured: emailConfigured(), recentActivity: recent });
     } catch (error) {
       console.error("overview failed:", error);
       res.status(500).json({ error: "Failed to load overview" });
@@ -565,7 +566,7 @@ export function registerAdminRoutes(app: Express) {
     try {
       const doc = await storage.getUserDocumentById(req.params.id);
       if (!doc) return res.status(404).json({ error: "Document not found" });
-      if (doc.userId !== req.user!.id && !req.user!.isAdmin) return res.status(403).json({ error: "Access denied" });
+      if (doc.userId !== req.user!.id && !(await isActiveAdmin(req, "user-documents"))) return res.status(403).json({ error: "Access denied" });
       if (!doc.documentUrl?.startsWith("/uploads/documents/")) return res.status(404).json({ error: "No file attached" });
       const file = path.join(DOCS_DIR, path.basename(doc.documentUrl));
       if (!fs.existsSync(file)) return res.status(404).json({ error: "File is missing from storage" });
@@ -658,7 +659,7 @@ export function registerAdminRoutes(app: Express) {
   app.put("/api/admin/config", requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
     const body = { ...(req.body ?? {}) };
     // An empty password field means "keep the current one".
-    if (body.smtpPass === "" || body.smtpPass == null) delete body.smtpPass;
+    for (const k of SECRET_SETTINGS) if (body[k] === "" || body[k] == null) delete body[k];
     const result = validateSettings(body);
     if ("error" in result) return res.status(400).json({ error: result.error });
     const before = getSettings();
@@ -666,7 +667,7 @@ export function registerAdminRoutes(app: Express) {
     if (changed.length === 0) return res.json(publicSettings());
     try {
       const saved = await saveSettings(result.values, req.user!.id);
-      const shown = changed.map((k) => (k === "smtpPass" ? "smtpPass (changed)" : `${k}: ${(before as any)[k]} → ${(saved as any)[k]}`));
+      const shown = changed.map((k) => ((SECRET_SETTINGS as readonly string[]).includes(k) ? `${k} (changed)` : `${k}: ${(before as any)[k]} → ${(saved as any)[k]}`));
       await audit(actor(req), "config.updated", `Updated settings — ${shown.join("; ")}`, { type: "config" });
       res.json(publicSettings(saved));
     } catch (error) {

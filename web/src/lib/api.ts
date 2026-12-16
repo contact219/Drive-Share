@@ -6,6 +6,7 @@ export interface Vehicle {
   year: number;
   type: string;
   pricePerHour: string;
+  pricePerDay?: string | null;
   imageUrl: string;
   rating: string;
   reviewCount: number;
@@ -32,6 +33,10 @@ export const getToken = () => localStorage.getItem(TOKEN_KEY);
 export const setToken = (t: string) => localStorage.setItem(TOKEN_KEY, t);
 export const clearToken = () => localStorage.removeItem(TOKEN_KEY);
 
+export class ApiError extends Error {
+  constructor(message: string, public status: number, public code?: string) { super(message); }
+}
+
 async function http<T>(path: string, opts: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json", ...(opts.headers as any) };
   const token = getToken();
@@ -39,9 +44,19 @@ async function http<T>(path: string, opts: RequestInit = {}): Promise<T> {
   const res = await fetch(`/api${path}`, { ...opts, headers });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || `Request failed (${res.status})`);
+    if (body.code === "mfa_setup_required" || body.code === "mfa_required") {
+      window.dispatchEvent(new CustomEvent("rush:admin-security", { detail: body.code }));
+    }
+    throw new ApiError(body.error || `Request failed (${res.status})`, res.status, body.code);
   }
   return res.json();
+}
+
+/** Daily and hourly rates for a car (older rows only had an hourly price). */
+export function rates(v: Pick<Vehicle, "pricePerHour" | "pricePerDay">) {
+  const hourly = Number(v.pricePerHour) || 0;
+  const daily = Number(v.pricePerDay) || hourly * 8;
+  return { hourly, daily };
 }
 
 export interface VehicleFilters {
@@ -65,19 +80,29 @@ export function fetchVehicles(filters: VehicleFilters = {}): Promise<Vehicle[]> 
 export const fetchVehicle = (id: string) => http<Vehicle>(`/vehicles/${id}`);
 export const fetchReviews = (id: string) => http<Review[]>(`/vehicles/${id}/reviews`);
 
-export interface AuthUser { id: string; email: string; name: string; phone?: string | null; avatarIndex?: number; avatarUrl?: string | null; isAdmin?: boolean; isOwner?: boolean; }
-export interface AuthResult { user: AuthUser; token: string; }
+export interface AuthUser {
+  id: string; email: string; name: string; phone?: string | null; avatarIndex?: number; avatarUrl?: string | null;
+  isAdmin?: boolean; isOwner?: boolean; adminRole?: AdminRole | null; totpEnabled?: boolean;
+  identityStatus?: string; referralCode?: string | null;
+}
+/** A sign-in either succeeds or, for admins with two-step login, asks for a code. */
+export type AuthResult =
+  | { user: AuthUser; token: string; mfaRequired?: undefined }
+  | { mfaRequired: true; mfaToken: string; email: string; user?: undefined; token?: undefined };
 
 export const login = (email: string, password: string) =>
   http<AuthResult>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
+export const verifyMfa = (mfaToken: string, code: string) =>
+  http<{ user: AuthUser; token: string }>("/auth/mfa/verify", { method: "POST", body: JSON.stringify({ mfaToken, code }) });
+export const getReferralInvite = (code: string) => http<{ firstName: string; discount: number }>(`/referral/${encodeURIComponent(code)}`);
 export const forgotPassword = (email: string) =>
   http<{ message: string }>("/auth/forgot-password", { method: "POST", body: JSON.stringify({ email }) });
 export const resetPassword = (token: string, newPassword: string) =>
   http<{ message: string }>("/auth/reset-password", { method: "POST", body: JSON.stringify({ token, newPassword }) });
 export const socialAuth = (provider: string, token: string, name?: string) =>
   http<AuthResult>("/auth/social", { method: "POST", body: JSON.stringify({ provider, token, ...(name ? { name } : {}) }) });
-export const register = (name: string, email: string, password: string) =>
-  http<AuthResult>("/auth/register", { method: "POST", body: JSON.stringify({ name, email, password }) });
+export const register = (name: string, email: string, password: string, referralCode?: string) =>
+  http<AuthResult>("/auth/register", { method: "POST", body: JSON.stringify({ name, email, password, referralCode }) });
 
 // ── Host / owner ──────────────────────────────────────────────────────────
 export interface OwnerProfile {
@@ -96,6 +121,7 @@ export interface VehicleInput {
   year: number;
   type: string;
   pricePerHour: string;
+  pricePerDay: string;
   imageUrl: string;
   seats: number;
   fuelType: string;
@@ -132,10 +158,17 @@ export interface TripQuote {
   available: boolean;
   hours: number;
   days: number;
+  hourlyRate: string;
+  dailyRate: string;
   baseCost: string;
+  discount: { code: string; label: string; amount: string } | null;
   insuranceCost: string;
   serviceFee: string;
+  creditAvailable: string;
+  creditApplied: string;
   totalCost: string;
+  hostPayout: string;
+  promoError?: string;
 }
 export interface Trip {
   id: string;
@@ -148,22 +181,27 @@ export interface Trip {
   baseCost?: string;
   insuranceCost?: string;
   serviceFee?: string;
+  discountAmount?: string | null;
+  promoCode?: string | null;
+  creditApplied?: string | null;
+  checkedInAt?: string | null;
+  checkedOutAt?: string | null;
   pickupLocation: string;
   createdAt: string;
   vehicle?: Vehicle | null;
 }
-export interface HostBooking extends Trip { renterName: string; }
+export interface HostBooking extends Trip { renterName: string; hostPayout?: string; }
 
-export const quoteTrip = (vehicleId: string, startDate: string, endDate: string, includeInsurance: boolean) =>
-  http<TripQuote>("/trips/quote", { method: "POST", body: JSON.stringify({ vehicleId, startDate, endDate, includeInsurance }) });
-
-export interface CreateTripInput {
-  userId: string; vehicleId: string; startDate: string; endDate: string;
-  totalCost: string; baseCost: string; insuranceCost: string; serviceFee: string;
-  pickupLocation: string; status?: string;
+export interface QuoteInput {
+  vehicleId: string; startDate: string; endDate: string; includeInsurance: boolean;
+  promoCode?: string; useCredit?: boolean;
 }
-export const createTrip = (input: CreateTripInput) =>
-  http<Trip>("/trips", { method: "POST", body: JSON.stringify({ status: "pending", ...input }) });
+export const quoteTrip = (input: QuoteInput) =>
+  http<TripQuote>("/trips/quote", { method: "POST", body: JSON.stringify(input) });
+
+/** The server prices the trip itself; nothing about cost is sent from here. */
+export const createTrip = (input: QuoteInput) =>
+  http<Trip & { paymentRequired: boolean }>("/trips", { method: "POST", body: JSON.stringify(input) });
 export const getMyTrips = () => http<Trip[]>("/trips");
 export const cancelTrip = (id: string) =>
   http<Trip>(`/trips/${id}`, { method: "PATCH", body: JSON.stringify({ status: "cancelled" }) });
@@ -192,11 +230,14 @@ export interface AdminStats {
 export interface AdminOverview {
   pendingVerifications: number; pendingDocuments: number; expiringDocuments: number;
   hiddenVehicles: number; totalVehicles: number; activeAreas: number; openBookings: number;
+  openClaims: number; emailConfigured: boolean;
   recentActivity: AuditEntry[];
 }
+export type AdminRole = "super" | "operations" | "support" | "finance";
 export interface AdminUser {
   id: string; email: string; name: string; phone?: string | null;
   isAdmin: boolean; isOwner?: boolean; avatarIndex?: number; createdAt?: string;
+  adminRole?: AdminRole | null; totpEnabled?: boolean; identityStatus?: string;
 }
 export interface AdminVehicle extends Vehicle {
   createdAt?: string;
@@ -208,7 +249,7 @@ export interface AdminVehicle extends Vehicle {
 }
 export interface AdminVehicleInput {
   name?: string; brand: string; model: string; year: number; type: string;
-  pricePerHour: number | string; imageUrl: string; seats: number; fuelType: string;
+  pricePerHour: number | string; pricePerDay: number | string; imageUrl: string; seats: number; fuelType: string;
   transmission: string; features: string[]; locationAddress: string;
   locationLat?: string | number | null; locationLng?: string | number | null;
   ownerUserId?: string | null; publish?: boolean; isAvailable?: boolean;
@@ -284,7 +325,7 @@ export async function fileToBase64(file: File): Promise<string> {
 export const adminGetStats = () => http<AdminStats>('/admin/stats');
 export const adminGetOverview = () => http<AdminOverview>('/admin/overview');
 export const adminGetUsers = () => http<AdminUser[]>('/admin/users');
-export const adminCreateUser = (data: { email: string; name: string; password: string; isAdmin?: boolean }) =>
+export const adminCreateUser = (data: { email: string; name: string; password: string; isAdmin?: boolean; adminRole?: AdminRole }) =>
   http<AdminUser>('/admin/users', { method: 'POST', body: JSON.stringify(data) });
 export const adminUpdateUser = (id: string, data: Partial<AdminUser>) =>
   http<AdminUser>(`/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
@@ -333,6 +374,10 @@ export interface PlatformConfig {
   minBookingHours: number; maxBookingDays: number; requireDocumentsToBook: boolean;
   supportEmail: string; smtpHost: string; smtpPort: number; smtpUser: string; smtpFrom: string;
   smtpPassSet: boolean; smtpPass?: string;
+  requireAdminTwoFactor: boolean; claimWindowHours: number;
+  referralReferrerCredit: number; referralNewUserDiscount: number;
+  identityEnabled: boolean; stripeSecretKey?: string; stripeWebhookSecret?: string;
+  stripeSecretKeySet: boolean; stripeWebhookSecretSet: boolean;
 }
 export const adminGetConfig = () => http<PlatformConfig>('/admin/config');
 export const adminSaveConfig = (cfg: Partial<PlatformConfig>) =>
@@ -482,3 +527,148 @@ export const getNotifications = () => http<AppNotification[]>('/notifications');
 export const getUnreadNotificationCount = () => http<{ count: number }>('/notifications/unread-count');
 export const markNotificationRead = (id: string) => http<{ success: boolean }>(`/notifications/${id}/read`, { method: 'PATCH' });
 export const markAllNotificationsRead = () => http<{ success: boolean }>('/notifications/read-all', { method: 'PATCH' });
+
+// ── Admin security (roles + two-step login) ───────────────────────────────
+export interface AdminMe {
+  id: string; email: string; name: string; role: AdminRole; roleLabel: string;
+  totpEnabled: boolean; mfaRequired: boolean; recoveryCodesLeft: number;
+  can: Record<string, boolean>;
+  roles: Record<AdminRole, { label: string; description: string }>;
+}
+export const adminGetMe = () => http<AdminMe>("/admin/me");
+export const adminMfaSetup = () => http<{ secret: string; otpauthUrl: string }>("/admin/mfa/setup", { method: "POST" });
+export const adminMfaEnable = (code: string) =>
+  http<{ recoveryCodes: string[]; token: string }>("/admin/mfa/enable", { method: "POST", body: JSON.stringify({ code }) });
+export const adminNewRecoveryCodes = (code: string) =>
+  http<{ recoveryCodes: string[] }>("/admin/mfa/recovery-codes", { method: "POST", body: JSON.stringify({ code }) });
+export const adminResetUserMfa = (id: string) => http<{ success: boolean }>(`/admin/users/${id}/reset-mfa`, { method: "POST" });
+export const adminSetRole = (id: string, role: AdminRole) =>
+  http<AdminUser>(`/admin/users/${id}/role`, { method: "PATCH", body: JSON.stringify({ role }) });
+
+// ── Push notifications ────────────────────────────────────────────────────
+export const getPushKey = () => http<{ publicKey: string }>("/push/public-key");
+export const savePushSubscription = (subscription: PushSubscriptionJSON) =>
+  http<{ success: boolean }>("/push/subscribe", { method: "POST", body: JSON.stringify({ subscription }) });
+export const deletePushSubscription = (endpoint: string) =>
+  http<{ success: boolean }>("/push/unsubscribe", { method: "POST", body: JSON.stringify({ endpoint }) });
+export const sendTestPush = () => http<{ success: boolean }>("/push/test", { method: "POST" });
+
+// ── Trip handover photos + damage claims ──────────────────────────────────
+export interface InspectionPhoto { file: string; label: string; }
+export interface TripInspection {
+  id: string; tripId: string; phase: "check_in" | "check_out"; submittedBy: string; submitterRole: string;
+  submitterName?: string; photos: InspectionPhoto[]; odometer?: number | null; fuelLevel?: number | null;
+  notes?: string | null; createdAt: string;
+}
+export interface ClaimEvent { at: string; byId: string; byName: string; role: string; kind: string; text: string; }
+export interface DamageClaim {
+  id: string; tripId: string; vehicleId: string; filedBy: string; againstUserId?: string | null;
+  category: string; description: string; amountRequested: string; amountApproved?: string | null;
+  status: string; photos: InspectionPhoto[]; events: ClaimEvent[]; createdAt: string; resolvedAt?: string | null;
+  trip?: { id: string; startDate: string; endDate: string; status: string; totalCost: string } | null;
+  vehicle?: { id: string; name: string; imageUrl: string } | null;
+  filer?: { id: string; name: string; email: string } | null;
+  against?: { id: string; name: string; email: string } | null;
+  inspections?: TripInspection[];
+}
+export interface Handover {
+  trip: Trip; role: "renter" | "host" | "admin";
+  vehicle: { id: string; name: string; imageUrl: string; fuelType: string; locationAddress: string } | null;
+  hostName: string | null;
+  inspections: TripInspection[]; claims: DamageClaim[]; requiredAngles: string[];
+  canCheckIn: boolean; canCheckOut: boolean; canFileClaim: boolean; claimWindowEndsAt: string;
+}
+export const getHandover = (tripId: string) => http<Handover>(`/trips/${tripId}/handover`);
+export async function uploadTripPhoto(tripId: string, file: File): Promise<string> {
+  const data = await fileToBase64(file);
+  const res = await http<{ file: string }>(`/trips/${tripId}/photos`, { method: "POST", body: JSON.stringify({ data, mimeType: file.type }) });
+  return res.file;
+}
+/** Private trip photos need the auth header, so they're loaded as object URLs. */
+export async function tripPhotoUrl(tripId: string, file: string): Promise<string> {
+  const res = await fetch(`/api/trips/${tripId}/photos/${file}`, { headers: { Authorization: `Bearer ${getToken()}` } });
+  if (!res.ok) throw new Error("Could not load the photo");
+  return URL.createObjectURL(await res.blob());
+}
+export const submitInspection = (tripId: string, data: { phase: "check_in" | "check_out"; photos: InspectionPhoto[]; odometer?: number | null; fuelLevel: number; notes?: string }) =>
+  http<{ inspection: TripInspection; trip: Trip }>(`/trips/${tripId}/inspections`, { method: "POST", body: JSON.stringify(data) });
+export const fileClaim = (tripId: string, data: { category: string; description: string; amountRequested: number; photos: InspectionPhoto[] }) =>
+  http<DamageClaim>(`/trips/${tripId}/claims`, { method: "POST", body: JSON.stringify(data) });
+export const getMyClaims = () => http<DamageClaim[]>("/claims");
+export const getClaim = (id: string) => http<DamageClaim>(`/claims/${id}`);
+export const respondToClaim = (id: string, text: string, photos: InspectionPhoto[] = []) =>
+  http<DamageClaim>(`/claims/${id}/respond`, { method: "POST", body: JSON.stringify({ text, photos }) });
+export const adminGetClaims = (status = "") => http<DamageClaim[]>(`/admin/claims${status ? `?status=${status}` : ""}`);
+export const adminGetClaim = (id: string) => http<DamageClaim>(`/admin/claims/${id}`);
+export const adminDecideClaim = (id: string, data: { status: string; amountApproved?: number | null; note?: string; notifyParties?: boolean }) =>
+  http<DamageClaim>(`/admin/claims/${id}`, { method: "PATCH", body: JSON.stringify(data) });
+export const CLAIM_CATEGORIES: Record<string, string> = {
+  damage: "Damage", cleaning: "Cleaning", fuel: "Fuel / charge", late_return: "Late return", other: "Other",
+};
+
+// ── Promo codes, referrals, credit ────────────────────────────────────────
+export interface PromoCode {
+  id: string; code: string; description?: string | null; discountType: "percent" | "fixed"; amount: string;
+  maxDiscount?: string | null; minTripTotal?: string | null; startsAt?: string | null; endsAt?: string | null;
+  maxRedemptions?: number | null; perUserLimit?: number | null; firstTripOnly: boolean; isActive: boolean;
+  createdAt?: string; redemptions: number; discountGiven: string;
+}
+export type PromoInput = Partial<Omit<PromoCode, "id" | "createdAt" | "redemptions" | "discountGiven" | "amount" | "maxDiscount" | "minTripTotal">> & {
+  amount?: number | string; maxDiscount?: number | string | null; minTripTotal?: number | string | null;
+};
+export const adminGetPromos = () => http<PromoCode[]>("/admin/promo-codes");
+export const adminCreatePromo = (data: PromoInput) => http<PromoCode>("/admin/promo-codes", { method: "POST", body: JSON.stringify(data) });
+export const adminUpdatePromo = (id: string, data: PromoInput) =>
+  http<PromoCode>(`/admin/promo-codes/${id}`, { method: "PATCH", body: JSON.stringify(data) });
+export const adminDeletePromo = (id: string) => http<{ deleted?: boolean; paused?: boolean }>(`/admin/promo-codes/${id}`, { method: "DELETE" });
+
+export interface CreditEntry { id: string; amount: string; reason: string; note?: string | null; tripId?: string | null; createdAt: string; }
+export interface ReferralInfo {
+  code: string; link: string; friendDiscount: number; yourReward: number;
+  invited: { firstName: string; joinedAt: string; completedTrip: boolean }[];
+  earned: string; balance: string;
+}
+export const getMyReferral = () => http<ReferralInfo>("/me/referral");
+export const getMyCredits = () => http<{ balance: string; entries: CreditEntry[] }>("/me/credits");
+export const adminGetUserCredits = (id: string) => http<{ balance: string; entries: CreditEntry[] }>(`/admin/users/${id}/credits`);
+export const adminAdjustCredit = (id: string, amount: number, note: string) =>
+  http<{ balance: string }>(`/admin/users/${id}/credits`, { method: "POST", body: JSON.stringify({ amount, note }) });
+
+// ── Reports ───────────────────────────────────────────────────────────────
+export interface Report {
+  from: string; to: string;
+  summary: {
+    grossBookings: number; refunds: number; netRevenue: number; hostEarnings: number; platformRevenue: number;
+    serviceFees: number; insurance: number; discounts: number; creditsUsed: number; paidTrips: number;
+    tripsByStatus: Record<string, number>; fleetUtilization: number; payoutsOwed: number;
+  };
+  days: { date: string; bookings: number; revenue: number }[];
+  cities: { city: string; cars: number; liveCars: number; trips: number; bookedHours: number; revenue: number; hostEarnings: number; utilization: number }[];
+  vehicles: { vehicleId: string; vehicle: string; city: string; host: string; live: boolean; trips: number; bookedHours: number; utilization: number; revenue: number; hostEarnings: number }[];
+  hosts: { ownerId: string; userId: string; host: string; email: string; trips: number; earned: number; paid: number; owed: number }[];
+}
+export const adminGetReport = (from: string, to: string) => http<Report>(`/admin/reports?from=${from}&to=${to}`);
+export async function adminDownloadReport(type: string, from: string, to: string) {
+  const res = await fetch(`/api/admin/reports/export?type=${type}&from=${from}&to=${to}`, { headers: { Authorization: `Bearer ${getToken()}` } });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Export failed");
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `rush-${type}-${from}-to-${to}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+export const adminRecordPayout = (ownerId: string, amount: number, reference: string) =>
+  http("/admin/payouts", { method: "POST", body: JSON.stringify({ ownerId, amount, reference }) });
+
+// ── Cities ────────────────────────────────────────────────────────────────
+export interface CitySummary { slug: string; city: string; state: string; stateCode: string; carCount: number; fromDaily: string | null; }
+export interface CityDetail extends CitySummary { types: string[]; vehicles: Vehicle[]; }
+export const getCities = () => http<CitySummary[]>("/cities");
+export const getCity = (slug: string) => http<CityDetail>(`/cities/${slug}`);
+
+// ── ID checks ─────────────────────────────────────────────────────────────
+export const getIdentityStatus = () => http<{ status: string; verifiedAt: string | null; available: boolean }>("/identity/status");
+export const startIdentityCheck = () => http<{ url: string }>("/identity/session", { method: "POST" });
+export const adminSetIdentity = (userId: string, status: "verified" | "none" | "failed") =>
+  http(`/admin/identity/${userId}`, { method: "PATCH", body: JSON.stringify({ status }) });
