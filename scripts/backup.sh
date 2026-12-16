@@ -37,7 +37,7 @@ fi
 for f in .env platform-config.json audit-log.json manual-payments.json; do
   [ -f "$f" ] && cp -a "$f" "$dest/"
 done
-chmod 600 "$dest"/*
+chmod 600 "$dest"/* "$dest"/.env 2>/dev/null || true
 
 # Fail loudly if the dump is empty.
 if [ ! -s "$dest/db.dump" ]; then
