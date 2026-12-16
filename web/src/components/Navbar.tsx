@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
-import { Menu, X, Heart, MessageSquare, LogOut, Car, Route, LayoutDashboard, User, Info, Home, Bell } from "lucide-react";
+import { Menu, X, Heart, MessageSquare, LogOut, Car, Route, LayoutDashboard, User, Info, Home, Bell, Download } from "lucide-react";
+import { useInstallAction } from "./InstallApp";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../lib/auth";
 import { getUnreadNotificationCount } from "../lib/api";
@@ -54,6 +55,7 @@ export default function Navbar() {
   const { signedIn, user, signOut } = useAuth();
   const nav = useNavigate();
   const loc = useLocation();
+  const install = useInstallAction("rider");
 
   useEffect(() => { setOpen(false); }, [loc.pathname]);
   useEffect(() => {
@@ -159,6 +161,12 @@ export default function Navbar() {
             </nav>
 
             <div className="border-t border-white/10 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 space-y-2">
+              {!install.installed && (
+                <button onClick={() => { setOpen(false); install.start(); }}
+                  className="flex w-full items-center gap-3 rounded-xl border border-brand-cyan/30 bg-brand-cyan/10 px-4 py-3.5 text-sm font-semibold text-brand-cyan active:bg-brand-cyan/20">
+                  <Download className="h-4 w-4 shrink-0" /> Install the Rush app
+                </button>
+              )}
               {signedIn ? (
                 <button onClick={() => { signOut(); nav("/"); }}
                   className="flex w-full items-center gap-3 rounded-xl px-4 py-3.5 text-sm font-medium text-red-400 active:bg-red-500/10 hover:bg-red-500/5">
@@ -174,6 +182,7 @@ export default function Navbar() {
           </div>
         </div>
       )}
+      {install.guide}
     </>
   );
 }

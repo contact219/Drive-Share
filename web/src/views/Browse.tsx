@@ -104,16 +104,16 @@ export default function Browse() {
 
   return (
     <div className="container-rush py-10">
-      <div className="mb-6 flex items-end justify-between gap-4">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-3xl font-extrabold tracking-tight">Browse cars</h1>
           <p className="mt-1 text-sm text-slate-400">{isLoading ? "Searching…" : `${vehicles.length} cars available`}</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex w-full items-center gap-2 sm:w-auto">
           <button onClick={() => setDrawer(true)} className="btn-ghost px-4 py-2.5 text-sm lg:hidden">
             <SlidersHorizontal className="h-4 w-4" /> Filters{activeCount ? ` (${activeCount})` : ""}
           </button>
-          <select value={sort} onChange={(e) => setSort(e.target.value)} className="field w-auto py-2.5">
+          <select value={sort} onChange={(e) => setSort(e.target.value)} className="field min-w-0 flex-1 py-2.5 sm:w-auto sm:flex-none">
             <option value="recommended">Recommended</option>
             <option value="price-low">Price: Low to High</option>
             <option value="price-high">Price: High to Low</option>

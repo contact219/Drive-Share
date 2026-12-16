@@ -1,7 +1,7 @@
 import { useState, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Check, User, Upload, Trash2, ExternalLink, FileText, ShieldCheck, Camera } from "lucide-react";
-import { updateProfile, getUserDocuments, uploadUserDocument, deleteUserDocument, uploadAvatar, UserOwnDocument } from "../lib/api";
+import { updateProfile, getUserDocuments, uploadUserDocument, deleteUserDocument, uploadAvatar, openDocumentFile, UserOwnDocument } from "../lib/api";
 import { useAuth } from "../lib/auth";
 
 const AVATAR_COLORS = [
@@ -19,6 +19,8 @@ const DOC_TYPES = [
   { key: "drivers_license",   label: "Driver License",     desc: "Front and back of your valid driver license" },
   { key: "insurance_card",    label: "Insurance Card",     desc: "Proof of current auto insurance" },
   { key: "proof_of_identity", label: "Proof of Identity",  desc: "Passport or government-issued ID" },
+  { key: "vehicle_registration", label: "Vehicle Registration", desc: "Hosts: current registration for each car you list" },
+  { key: "proof_of_ownership", label: "Proof of Ownership", desc: "Hosts: title or lease agreement" },
 ];
 
 const STATUS_COLORS: Record<string, string> = {
@@ -30,19 +32,24 @@ const STATUS_COLORS: Record<string, string> = {
 function DocRow({ doc, onDelete, deleting }: { doc: UserOwnDocument; onDelete: () => void; deleting: boolean }) {
   return (
     <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-2.5">
-      <div className="flex items-center gap-2 min-w-0">
-        <FileText className="h-4 w-4 shrink-0 text-slate-400" />
-        <span className="truncate text-xs text-slate-300">{doc.fileName || "Document"}</span>
+      <div className="min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <FileText className="h-4 w-4 shrink-0 text-slate-400" />
+          <span className="truncate text-xs text-slate-300">{doc.fileName || "Document"}</span>
+        </div>
+        {doc.verificationStatus === "rejected" && doc.reviewNotes && (
+          <p className="mt-1 pl-6 text-xs text-red-300">{doc.reviewNotes}</p>
+        )}
       </div>
       <div className="flex shrink-0 items-center gap-2">
         <span className={"rounded-full px-2 py-0.5 text-xs font-semibold " + (STATUS_COLORS[doc.verificationStatus] ?? STATUS_COLORS.pending)}>
           {doc.verificationStatus}
         </span>
         {doc.documentUrl && (
-          <a href={doc.documentUrl} target="_blank" rel="noopener noreferrer"
+          <button onClick={() => openDocumentFile(doc.id).catch((e) => alert(e.message))}
             className="text-slate-500 hover:text-brand-cyan transition" title="View document">
             <ExternalLink className="h-3.5 w-3.5" />
-          </a>
+          </button>
         )}
         <button onClick={onDelete} disabled={deleting} title="Remove"
           className="text-slate-600 hover:text-red-400 transition disabled:opacity-40">

@@ -2,6 +2,8 @@ import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
 import { useEffect } from "react";
 import Navbar from "./components/Navbar";
 import Footer from "./components/Footer";
+import { InstallBanner } from "./components/InstallApp";
+import { useAppManifest } from "./lib/install";
 import AdminLayout from "./components/AdminLayout";
 import RequireAdmin from "./components/RequireAdmin";
 import Home from "./views/Home";
@@ -42,11 +44,13 @@ function ScrollTop() {
 }
 
 function PublicLayout({ children }: { children: React.ReactNode }) {
+  useAppManifest("rider");
   return (
     <div className="flex min-h-screen flex-col">
       <Navbar />
       <main className="flex-1">{children}</main>
       <Footer />
+      <InstallBanner />
     </div>
   );
 }

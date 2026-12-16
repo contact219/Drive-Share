@@ -189,23 +189,48 @@ export interface AdminStats {
   totalTrips: number; activeTrips: number; upcomingTrips: number; completedTrips: number;
   totalRevenue: string;
 }
+export interface AdminOverview {
+  pendingVerifications: number; pendingDocuments: number; expiringDocuments: number;
+  hiddenVehicles: number; totalVehicles: number; activeAreas: number; openBookings: number;
+  recentActivity: AuditEntry[];
+}
 export interface AdminUser {
   id: string; email: string; name: string; phone?: string | null;
   isAdmin: boolean; isOwner?: boolean; avatarIndex?: number; createdAt?: string;
 }
+export interface AdminVehicle extends Vehicle {
+  createdAt?: string;
+  ownerVehicleId: string | null;
+  listingStatus: string | null;
+  owner: { userId: string; name: string; email: string } | null;
+  verificationStatus: string | null;
+  tripCount: number;
+}
+export interface AdminVehicleInput {
+  name?: string; brand: string; model: string; year: number; type: string;
+  pricePerHour: number | string; imageUrl: string; seats: number; fuelType: string;
+  transmission: string; features: string[]; locationAddress: string;
+  locationLat?: string | number | null; locationLng?: string | number | null;
+  ownerUserId?: string | null; publish?: boolean; isAvailable?: boolean;
+}
+export interface OwnerDocSummary { id: string; documentType: string; verificationStatus: string; expiryDate?: string | null; }
 export interface Verification {
   id: string; vehicleId: string; ownerId?: string; status: string;
   reviewNotes?: string | null; rejectionReason?: string | null; decidedAt?: string | null;
+  submittedAt?: string | null; reviewerName?: string | null;
   vehicle?: Vehicle | null; ownerName: string; ownerEmail: string;
+  owner?: { id: string; name: string; email: string; phone?: string | null; createdAt?: string; documents: OwnerDocSummary[] } | null;
 }
 export interface Payment {
   id: string; tripId: string; userId: string; paypalOrderId?: string;
   amount: string; platformFee?: string; ownerPayout?: string; status: string; createdAt?: string;
 }
 export interface UserDocument {
-  id: string; userId: string; documentType: string; documentUrl?: string | null;
+  id: string; userId: string; documentType: string; hasFile: boolean;
   fileName?: string | null; mimeType?: string | null;
-  verificationStatus: string; reviewNotes?: string | null; createdAt?: string;
+  verificationStatus: string; reviewNotes?: string | null; reviewerName?: string | null;
+  expiryDate?: string | null; isExpired: boolean;
+  submittedAt?: string; reviewedAt?: string | null; createdAt?: string;
   userName: string; userEmail: string;
 }
 
@@ -215,7 +240,49 @@ export interface UserOwnDocument {
   verificationStatus: string; reviewNotes?: string | null; createdAt?: string;
 }
 
+export const DOCUMENT_TYPES: Record<string, string> = {
+  drivers_license: "Driver's license",
+  insurance_card: "Insurance card",
+  proof_of_identity: "Proof of identity",
+  vehicle_registration: "Vehicle registration",
+  proof_of_ownership: "Proof of ownership",
+};
+
+/** Opens a private document in a new tab (the file needs the auth header, so it's fetched first). */
+export async function openDocumentFile(docId: string): Promise<void> {
+  const tab = window.open("", "_blank");
+  const res = await fetch(`/api/documents/${docId}/file`, { headers: { Authorization: `Bearer ${getToken()}` } });
+  if (!res.ok) {
+    tab?.close();
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || "Could not open the document");
+  }
+  const url = URL.createObjectURL(await res.blob());
+  if (tab) tab.location.href = url; else window.location.href = url;
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/** Fetches a private document as an object URL for inline previews. */
+export async function documentObjectUrl(docId: string): Promise<string> {
+  const res = await fetch(`/api/documents/${docId}/file`, { headers: { Authorization: `Bearer ${getToken()}` } });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || "Could not load the document");
+  }
+  return URL.createObjectURL(await res.blob());
+}
+
+export async function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(",")[1]);
+    r.onerror = reject;
+    r.readAsDataURL(file);
+  });
+}
+
 export const adminGetStats = () => http<AdminStats>('/admin/stats');
+export const adminGetOverview = () => http<AdminOverview>('/admin/overview');
 export const adminGetUsers = () => http<AdminUser[]>('/admin/users');
 export const adminCreateUser = (data: { email: string; name: string; password: string; isAdmin?: boolean }) =>
   http<AdminUser>('/admin/users', { method: 'POST', body: JSON.stringify(data) });
@@ -225,51 +292,81 @@ export const adminResetPassword = (id: string, password: string) =>
   http(`/admin/users/${id}/password`, { method: 'PATCH', body: JSON.stringify({ password }) });
 export const adminDeleteUser = (id: string) =>
   http<{ success: boolean }>(`/admin/users/${id}`, { method: 'DELETE' });
-export const adminGetVehicles = () => http<Vehicle[]>('/admin/vehicles');
-export const adminUpdateVehicle = (id: string, data: Partial<Vehicle>) =>
+
+export const adminGetVehicles = () => http<AdminVehicle[]>('/admin/vehicles');
+export const adminCreateVehicle = (data: AdminVehicleInput) =>
+  http<Vehicle>('/admin/vehicles', { method: 'POST', body: JSON.stringify(data) });
+export const adminUpdateVehicle = (id: string, data: Partial<AdminVehicleInput>) =>
   http<Vehicle>(`/admin/vehicles/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
+export const adminBulkVehicles = (ids: string[], action: "publish" | "hide") =>
+  http<{ updated: number }>('/admin/vehicles/bulk', { method: 'POST', body: JSON.stringify({ ids, action }) });
 export const adminDeleteVehicle = (id: string) =>
-  fetch(`/api/admin/vehicles/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${getToken()}` } });
+  http<{ success: boolean }>(`/admin/vehicles/${id}`, { method: 'DELETE' });
+
 export const adminGetTrips = () => http<Trip[]>('/admin/trips');
 export const adminSendBookingEmail = (tripId: string) =>
   http(`/admin/trips/${tripId}/send-confirmation`, { method: 'POST' });
-export const adminGetVerifications = () => http<Verification[]>('/admin/verifications');
-export const adminVerifyDecision = (id: string, status: string, reviewerId: string, reviewNotes?: string, rejectionReason?: string) =>
-  http(`/admin/verifications/${id}/decision`, { method: 'PATCH', body: JSON.stringify({ status, reviewerId, reviewNotes, rejectionReason }) });
+
+export const adminGetVerifications = (status = "all") => http<Verification[]>(`/admin/verifications?status=${status}`);
+export const adminVerifyDecision = (id: string, status: string, reviewNotes?: string, rejectionReason?: string) =>
+  http(`/admin/verifications/${id}/decision`, { method: 'PATCH', body: JSON.stringify({ status, reviewNotes, rejectionReason }) });
+
 export const adminGetPayments = () => http<Payment[]>('/admin/payments');
 export const adminRefundPayment = (id: string) =>
   http(`/admin/payments/${id}/refund`, { method: 'POST' });
-export const adminGetDocuments = () => http<UserDocument[]>('/admin/user-documents');
-export const adminGetUserDocuments = (userId: string) => http<UserDocument[]>(`/admin/users/${userId}/documents`);
-export const adminCreateDocument = (userId: string, documentType: string, notes?: string) =>
-  http<UserDocument>('/admin/user-documents', { method: 'POST', body: JSON.stringify({ userId, documentType, notes }) });
-export const adminReviewDocument = (id: string, verificationStatus: string, reviewerId: string, reviewNotes?: string) =>
-  http(`/admin/user-documents/${id}`, { method: 'PATCH', body: JSON.stringify({ verificationStatus, reviewerId, reviewNotes }) });
+
+export const adminGetDocuments = (filters: { status?: string; type?: string; userId?: string } = {}) => {
+  const q = new URLSearchParams(Object.entries(filters).filter(([, v]) => v) as [string, string][]).toString();
+  return http<UserDocument[]>(`/admin/user-documents${q ? `?${q}` : ""}`);
+};
+export const adminUploadDocument = (data: {
+  userId: string; documentType: string; documentData: string; fileName: string; mimeType: string;
+  expiryDate?: string; approve?: boolean; notes?: string;
+}) => http<UserDocument>('/admin/user-documents', { method: 'POST', body: JSON.stringify(data) });
+export const adminReviewDocument = (id: string, data: { verificationStatus?: string; reviewNotes?: string; expiryDate?: string | null }) =>
+  http(`/admin/user-documents/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
+export const adminDeleteDocument = (id: string) =>
+  http<{ success: boolean }>(`/admin/user-documents/${id}`, { method: 'DELETE' });
 
 export interface PlatformConfig {
-  platformFeePercent: number; insuranceRatePerDay: number; minBookingHours: number;
-  smtpHost?: string; smtpPort?: number; smtpUser?: string; smtpPass?: string; smtpFrom?: string;
-  terms?: string; supportEmail?: string;
+  renterServiceFeePercent: number; hostPlatformFeePercent: number; insuranceRatePerDay: number;
+  minBookingHours: number; maxBookingDays: number; requireDocumentsToBook: boolean;
+  supportEmail: string; smtpHost: string; smtpPort: number; smtpUser: string; smtpFrom: string;
+  smtpPassSet: boolean; smtpPass?: string;
 }
 export const adminGetConfig = () => http<PlatformConfig>('/admin/config');
 export const adminSaveConfig = (cfg: Partial<PlatformConfig>) =>
   http<PlatformConfig>('/admin/config', { method: 'PUT', body: JSON.stringify(cfg) });
+export const adminSendTestEmail = () =>
+  http<{ success: boolean; sentTo: string }>('/admin/config/test-email', { method: 'POST' });
 
-export interface AuditEntry { ts: string; adminId: string; adminEmail: string; action: string; detail: string; }
-export const adminGetAuditLog = () => http<AuditEntry[]>('/admin/audit-log');
+export interface AuditEntry {
+  id: string; actorId: string | null; actorEmail: string | null; action: string;
+  entityType: string | null; entityId: string | null; detail: string | null; createdAt: string;
+}
+export const adminGetAuditLog = (params: { q?: string; entity?: string; limit?: number; offset?: number } = {}) => {
+  const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)])).toString();
+  return http<{ items: AuditEntry[]; total: number }>(`/admin/audit-log${q ? `?${q}` : ""}`);
+};
 
 export interface ManualCharge { userId: string; amount: number; description: string; tripId?: string; }
 export const adminCreateManualCharge = (data: ManualCharge) =>
   http<Payment>('/admin/payments/manual', { method: 'POST', body: JSON.stringify(data) });
 
 export interface ServiceArea {
-  id: string; city: string; state: string; stateCode: string;
-  active: boolean; addedAt: string; note?: string;
+  id: string; city: string; state: string; stateCode: string; isActive: boolean;
+  centerLat?: string | null; centerLng?: string | null; radiusMiles?: number | null;
+  notes?: string | null; createdAt?: string; vehicleCount?: number; liveVehicleCount?: number;
 }
+export type ServiceAreaInput = Omit<ServiceArea, "id" | "createdAt" | "vehicleCount" | "liveVehicleCount">;
 export const getServiceAreas = () => http<ServiceArea[]>('/service-areas');
 export const adminGetServiceAreas = () => http<ServiceArea[]>('/admin/service-areas');
-export const adminSaveServiceAreas = (areas: ServiceArea[]) =>
-  http<ServiceArea[]>('/admin/service-areas', { method: 'PUT', body: JSON.stringify({ areas }) });
+export const adminCreateServiceArea = (data: ServiceAreaInput) =>
+  http<ServiceArea>('/admin/service-areas', { method: 'POST', body: JSON.stringify(data) });
+export const adminUpdateServiceArea = (id: string, data: Partial<ServiceAreaInput>) =>
+  http<ServiceArea>(`/admin/service-areas/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
+export const adminDeleteServiceArea = (id: string) =>
+  http<{ success: boolean }>(`/admin/service-areas/${id}`, { method: 'DELETE' });
 
 // ── PayPal ────────────────────────────────────────────────────────────────
 export const getPayPalClientId = () => http<{ clientId: string }>("/paypal/client-id");

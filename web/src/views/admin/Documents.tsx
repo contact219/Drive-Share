@@ -1,355 +1,301 @@
-import { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { BadgeCheck, XCircle, Loader2, X, FileText, Users, ChevronDown, ChevronRight, Plus } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { FileText, Upload, BadgeCheck, XCircle, RotateCcw, Trash2, ExternalLink, AlertTriangle, Loader2 } from "lucide-react";
 import {
-  adminGetUsers, adminGetDocuments, adminGetUserDocuments,
-  adminReviewDocument, adminCreateDocument,
-  UserDocument, AdminUser,
+  adminGetDocuments, adminReviewDocument, adminDeleteDocument, adminUploadDocument, adminGetUsers,
+  documentObjectUrl, openDocumentFile, fileToBase64, UserDocument, DOCUMENT_TYPES,
 } from "../../lib/api";
-import { useAuth } from "../../lib/auth";
+import {
+  PageHeader, Button, StatusPill, Pill, Tabs, Spinner, EmptyState, Drawer, Modal, Field, inputClass,
+  SearchInput, ErrorBanner, useAdminUi, errMsg, Card, fmtDate, fmtDay, timeAgo, Toggle,
+} from "../../components/admin/ui";
 
-const DOC_TYPES = [
-  { key: "drivers_license",       label: "Driver's License",        hint: "Required for all renters" },
-  { key: "proof_of_insurance",    label: "Proof of Insurance",      hint: "Required for all renters" },
-  { key: "vehicle_registration",  label: "Vehicle Registration",    hint: "Required for hosts" },
-  { key: "vin_number",            label: "VIN Number / Photo",      hint: "Required for hosts" },
-];
+type Filter = "pending" | "approved" | "rejected" | "expiring" | "all";
+const SOON_MS = 30 * 864e5;
 
-const STATUS_COLORS: Record<string, string> = {
-  pending: "bg-amber-500/15 text-amber-300",
-  approved: "bg-emerald-500/15 text-emerald-400",
-  rejected: "bg-red-500/15 text-red-400",
-};
-
-function fmt(iso?: string) {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-}
-
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/70" onClick={onClose} />
-      <div className="relative w-full max-w-md rounded-2xl border border-white/15 bg-[#0d1117] p-6 shadow-2xl">
-        <div className="mb-5 flex items-center justify-between">
-          <h3 className="text-base font-bold">{title}</h3>
-          <button onClick={onClose}><X className="h-5 w-5 text-slate-400 hover:text-white" /></button>
-        </div>
-        {children}
-      </div>
-    </div>
-  );
-}
-
-function DocRow({ doc, onApprove, onReject, busy }: {
-  doc: UserDocument; onApprove: () => void; onReject: () => void; busy: boolean;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
-      <div className="min-w-0">
-        {doc.fileName && <div className="text-xs font-semibold text-slate-200 truncate">{doc.fileName}</div>}
-        <div className="text-xs text-slate-400">Submitted {fmt(doc.createdAt)}</div>
-        {doc.reviewNotes && <div className="mt-0.5 text-xs text-slate-500 truncate">{doc.reviewNotes}</div>}
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS_COLORS[doc.verificationStatus] || STATUS_COLORS.pending}`}>
-          {doc.verificationStatus}
-        </span>
-        {doc.documentUrl && (
-          <a href={doc.documentUrl} target="_blank" rel="noopener noreferrer"
-            className="rounded-lg bg-white/5 px-2.5 py-1 text-xs text-slate-400 hover:text-white">View</a>
-        )}
-        {doc.verificationStatus === "pending" && (
-          <>
-            <button onClick={onApprove} disabled={busy}
-              className="rounded-lg bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-400 hover:bg-emerald-500/25 disabled:opacity-50">
-              <BadgeCheck className="inline h-3.5 w-3.5 mr-1" />Approve
-            </button>
-            <button onClick={onReject} disabled={busy}
-              className="rounded-lg bg-red-500/15 px-2.5 py-1 text-xs font-semibold text-red-400 hover:bg-red-500/25 disabled:opacity-50">
-              <XCircle className="inline h-3.5 w-3.5 mr-1" />Reject
-            </button>
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function UserDocPanel({ user, reviewerId }: { user: AdminUser; reviewerId: string }) {
-  const [open, setOpen] = useState(false);
-  const [rejectTarget, setRejectTarget] = useState<{ doc: UserDocument; type: string } | null>(null);
-  const [rejectNotes, setRejectNotes] = useState("");
-  const qc = useQueryClient();
-
-  const { data: docs = [], isLoading } = useQuery({
-    queryKey: ["admin-user-docs", user.id],
-    queryFn: () => adminGetUserDocuments(user.id),
-    enabled: open,
-  });
-
-  const reviewMut = useMutation({
-    mutationFn: (a: { id: string; status: string; notes?: string }) =>
-      adminReviewDocument(a.id, a.status, reviewerId, a.notes),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["admin-user-docs", user.id] }); setRejectTarget(null); },
-  });
-
-  const createMut = useMutation({
-    mutationFn: (docType: string) => adminCreateDocument(user.id, docType),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["admin-user-docs", user.id] }),
-  });
-
-  const docsByType = DOC_TYPES.map((dt) => ({
-    ...dt,
-    records: docs.filter((d) => d.documentType === dt.key),
-  }));
-
-  const pendingCount = docs.filter((d) => d.verificationStatus === "pending").length;
-
-  return (
-    <div className="rounded-2xl border border-white/10 bg-white/[0.02]">
-      <button
-        onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center justify-between p-4 text-left"
-      >
-        <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-cyan/15 text-xs font-bold text-brand-cyan">
-            {user.name.charAt(0).toUpperCase()}
-          </div>
-          <div>
-            <div className="font-semibold text-sm">{user.name}</div>
-            <div className="text-xs text-slate-500">{user.email}</div>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          {pendingCount > 0 && (
-            <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-300">{pendingCount} pending</span>
-          )}
-          {open ? <ChevronDown className="h-4 w-4 text-slate-500" /> : <ChevronRight className="h-4 w-4 text-slate-500" />}
-        </div>
-      </button>
-
-      {open && (
-        <div className="border-t border-white/10 p-4 space-y-4">
-          {isLoading ? (
-            <div className="flex justify-center py-4"><Loader2 className="h-5 w-5 animate-spin text-slate-500" /></div>
-          ) : docsByType.map((dt) => (
-            <div key={dt.key}>
-              <div className="flex items-center justify-between mb-2">
-                <div>
-                  <span className="text-sm font-semibold">{dt.label}</span>
-                  <span className="ml-2 text-xs text-slate-500">{dt.hint}</span>
-                </div>
-                <button
-                  onClick={() => createMut.mutate(dt.key)}
-                  disabled={createMut.isPending}
-                  title="Add record"
-                  className="rounded-lg bg-white/5 p-1.5 text-slate-400 hover:bg-white/15 hover:text-white disabled:opacity-50"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              {dt.records.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-white/10 p-3 text-center text-xs text-slate-500">
-                  No documents submitted
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {dt.records.map((doc) => (
-                    <DocRow
-                      key={doc.id} doc={doc}
-                      busy={reviewMut.isPending}
-                      onApprove={() => reviewMut.mutate({ id: doc.id, status: "approved" })}
-                      onReject={() => { setRejectTarget({ doc, type: dt.label }); setRejectNotes(""); }}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {rejectTarget && (
-        <Modal title={`Reject: ${rejectTarget.type}`} onClose={() => setRejectTarget(null)}>
-          <p className="mb-3 text-sm text-slate-400">User: <span className="text-white">{user.name}</span></p>
-          <textarea rows={3} placeholder="Notes for rejection…" value={rejectNotes}
-            onChange={(e) => setRejectNotes(e.target.value)} className="field resize-none" />
-          <button
-            onClick={() => reviewMut.mutate({ id: rejectTarget.doc.id, status: "rejected", notes: rejectNotes })}
-            disabled={reviewMut.isPending}
-            className="mt-4 w-full rounded-xl bg-red-500/15 py-2.5 text-sm font-semibold text-red-400 hover:bg-red-500/25 disabled:opacity-50"
-          >
-            {reviewMut.isPending ? <Loader2 className="mx-auto h-4 w-4 animate-spin" /> : "Confirm rejection"}
-          </button>
-        </Modal>
-      )}
-    </div>
-  );
+function expiryInfo(d: UserDocument): { label: string; tone: "red" | "amber" | null } {
+  if (!d.expiryDate) return { label: "—", tone: null };
+  const ms = new Date(d.expiryDate).getTime() - Date.now();
+  if (ms < 0) return { label: `Expired ${fmtDay(d.expiryDate)}`, tone: "red" };
+  if (ms < SOON_MS) return { label: `Expires ${fmtDay(d.expiryDate)}`, tone: "amber" };
+  return { label: fmtDay(d.expiryDate), tone: null };
 }
 
 export default function AdminDocumentsPage() {
-  const { user } = useAuth();
-  const [tab, setTab] = useState<"users" | "queue">("queue");
+  const [filter, setFilter] = useState<Filter>("pending");
+  const [type, setType] = useState("");
   const [search, setSearch] = useState("");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
 
-  const { data: allDocs = [], isLoading: docsLoading } = useQuery({
-    queryKey: ["admin-documents"],
-    queryFn: adminGetDocuments,
-    enabled: tab === "queue",
-  });
+  const { data: docs = [], isLoading, error } = useQuery({ queryKey: ["admin-documents"], queryFn: () => adminGetDocuments() });
 
-  const { data: users = [], isLoading: usersLoading } = useQuery({
-    queryKey: ["admin-users"],
-    queryFn: adminGetUsers,
-    enabled: tab === "users",
-  });
+  const counts = useMemo(() => ({
+    pending: docs.filter((d) => d.verificationStatus === "pending").length,
+    approved: docs.filter((d) => d.verificationStatus === "approved").length,
+    rejected: docs.filter((d) => d.verificationStatus === "rejected").length,
+    expiring: docs.filter((d) => d.verificationStatus === "approved" && d.expiryDate && new Date(d.expiryDate).getTime() - Date.now() < SOON_MS).length,
+    all: docs.length,
+  }), [docs]);
 
-  const pendingCount = allDocs.filter((d) => d.verificationStatus === "pending").length;
+  const shown = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return docs.filter((d) => {
+      if (filter === "expiring") {
+        if (!(d.verificationStatus === "approved" && d.expiryDate && new Date(d.expiryDate).getTime() - Date.now() < SOON_MS)) return false;
+      } else if (filter !== "all" && d.verificationStatus !== filter) return false;
+      if (type && d.documentType !== type) return false;
+      return !q || [d.userName, d.userEmail, d.fileName].some((f) => f?.toLowerCase().includes(q));
+    });
+  }, [docs, filter, type, search]);
 
-  const filteredUsers = users.filter((u) =>
-    u.name.toLowerCase().includes(search.toLowerCase()) ||
-    u.email.toLowerCase().includes(search.toLowerCase())
-  );
+  const open = docs.find((d) => d.id === openId) ?? null;
 
   return (
     <div>
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-extrabold tracking-tight">Documents</h1>
-          <p className="mt-1 text-sm text-slate-400">Identity & vehicle document verification</p>
-        </div>
-        <div className="flex gap-2">
-          <button onClick={() => setTab("queue")} className={`rounded-full px-4 py-1.5 text-xs font-semibold ${tab === "queue" ? "bg-brand-cyan text-ink-900" : "bg-white/5 text-slate-400"}`}>
-            Queue {pendingCount > 0 && `(${pendingCount})`}
-          </button>
-          <button onClick={() => setTab("users")} className={`rounded-full px-4 py-1.5 text-xs font-semibold ${tab === "users" ? "bg-brand-cyan text-ink-900" : "bg-white/5 text-slate-400"}`}>
-            <Users className="inline mr-1 h-3 w-3" />By User
-          </button>
-        </div>
+      <PageHeader
+        title="Documents"
+        subtitle="Verify driver's licenses, insurance and vehicle paperwork."
+        actions={<Button variant="primary" icon={Upload} onClick={() => setUploading(true)}>Upload for a user</Button>}
+      />
+
+      <div className="mt-6 flex flex-wrap items-center gap-3">
+        <Tabs<Filter> value={filter} onChange={setFilter} options={[
+          { value: "pending", label: "Needs review", count: counts.pending },
+          { value: "expiring", label: "Expiring / expired", count: counts.expiring },
+          { value: "approved", label: "Approved", count: counts.approved },
+          { value: "rejected", label: "Rejected", count: counts.rejected },
+          { value: "all", label: "All", count: counts.all },
+        ]} />
+        <select value={type} onChange={(e) => setType(e.target.value)} className={`${inputClass} w-48`} aria-label="Filter by document type">
+          <option value="">All document types</option>
+          {Object.entries(DOCUMENT_TYPES).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+        </select>
+        <SearchInput value={search} onChange={setSearch} placeholder="Search name, email, file…" className="min-w-[220px] flex-1" />
       </div>
 
-      {tab === "queue" && (
-        docsLoading ? (
-          <div className="mt-10 flex justify-center"><Loader2 className="h-6 w-6 animate-spin text-slate-500" /></div>
-        ) : allDocs.length === 0 ? (
-          <div className="mt-10 rounded-2xl border border-white/10 py-16 text-center">
-            <FileText className="mx-auto mb-3 h-10 w-10 text-slate-500" />
-            <p className="font-semibold">No documents submitted yet</p>
-          </div>
-        ) : (
-          <div className="mt-6 overflow-x-auto rounded-2xl border border-white/10">
-            <table className="w-full min-w-[640px] text-sm">
-              <thead>
-                <tr className="border-b border-white/10 bg-white/[0.03] text-left text-xs text-slate-400">
-                  <th className="px-4 py-3">User</th>
-                  <th className="px-4 py-3">Document</th>
-                  <th className="px-4 py-3">Submitted</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {allDocs.map((d) => (
-                  <AdminDocRow key={d.id} doc={d} reviewerId={user!.id} />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )
-      )}
-
-      {tab === "users" && (
-        <div className="mt-5 space-y-3">
-          <input
-            type="text" placeholder="Search users…" value={search}
-            onChange={(e) => setSearch(e.target.value)} className="field"
-          />
-          {usersLoading ? (
-            <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-slate-500" /></div>
-          ) : filteredUsers.length === 0 ? (
-            <div className="py-8 text-center text-sm text-slate-500">No users found</div>
+      <Card className="mt-4 overflow-hidden">
+        {error ? <div className="p-4"><ErrorBanner error={error} /></div>
+          : isLoading ? <Spinner />
+          : shown.length === 0 ? (
+            <EmptyState icon={FileText} title={filter === "pending" ? "No documents waiting for review" : "No documents match"}
+              body={docs.length ? "Try another filter." : "Documents appear here when users upload them from their profile, or when you upload one for them."} />
           ) : (
-            filteredUsers.map((u) => (
-              <UserDocPanel key={u.id} user={u} reviewerId={user!.id} />
-            ))
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[820px] text-sm">
+                <thead>
+                  <tr className="border-b border-white/10 bg-white/[0.03] text-left text-xs uppercase tracking-wide text-slate-400">
+                    <th className="px-4 py-3 font-semibold">User</th>
+                    <th className="px-4 py-3 font-semibold">Document</th>
+                    <th className="px-4 py-3 font-semibold">Submitted</th>
+                    <th className="px-4 py-3 font-semibold">Expiry</th>
+                    <th className="px-4 py-3 font-semibold">Status</th>
+                    <th className="px-4 py-3 text-right font-semibold" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((d) => {
+                    const exp = expiryInfo(d);
+                    return (
+                      <tr key={d.id} onClick={() => setOpenId(d.id)} className="cursor-pointer border-b border-white/[0.05] last:border-0 hover:bg-white/[0.03]">
+                        <td className="px-4 py-3"><div className="font-medium text-white">{d.userName}</div><div className="text-xs text-slate-500">{d.userEmail}</div></td>
+                        <td className="px-4 py-3">
+                          <div className="text-slate-200">{DOCUMENT_TYPES[d.documentType] ?? d.documentType.replace(/_/g, " ")}</div>
+                          <div className="max-w-[200px] truncate text-xs text-slate-500">{d.hasFile ? d.fileName : "No file attached"}</div>
+                        </td>
+                        <td className="px-4 py-3 text-slate-400">{timeAgo(d.submittedAt ?? d.createdAt)}</td>
+                        <td className={`px-4 py-3 ${exp.tone === "red" ? "text-red-300" : exp.tone === "amber" ? "text-amber-300" : "text-slate-400"}`}>{exp.label}</td>
+                        <td className="px-4 py-3"><StatusPill status={d.verificationStatus} /></td>
+                        <td className="px-4 py-3 text-right"><Button size="sm" variant={d.verificationStatus === "pending" ? "primary" : "secondary"}>{d.verificationStatus === "pending" ? "Review" : "Open"}</Button></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
-        </div>
-      )}
+      </Card>
+
+      {open && <DocumentDrawer doc={open} onClose={() => setOpenId(null)} />}
+      {uploading && <UploadModal onClose={() => setUploading(false)} />}
     </div>
   );
 }
 
-function AdminDocRow({ doc, reviewerId }: { doc: UserDocument; reviewerId: string }) {
+function useRefreshDocs() {
   const qc = useQueryClient();
-  const [showReject, setShowReject] = useState(false);
-  const [notes, setNotes] = useState("");
+  return () => {
+    qc.invalidateQueries({ queryKey: ["admin-documents"] });
+    qc.invalidateQueries({ queryKey: ["admin-overview"] });
+    qc.invalidateQueries({ queryKey: ["admin-verifications"] });
+  };
+}
 
-  const reviewMut = useMutation({
-    mutationFn: (a: { id: string; status: string; notes?: string }) =>
-      adminReviewDocument(a.id, a.status, reviewerId, a.notes),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["admin-documents"] }); setShowReject(false); },
+function DocumentDrawer({ doc, onClose }: { doc: UserDocument; onClose: () => void }) {
+  const refresh = useRefreshDocs();
+  const { toast, confirm } = useAdminUi();
+  const [preview, setPreview] = useState<string | null>(null);
+  const [previewErr, setPreviewErr] = useState("");
+  const [notes, setNotes] = useState(doc.reviewNotes ?? "");
+  const [expiry, setExpiry] = useState(doc.expiryDate ? doc.expiryDate.slice(0, 10) : "");
+  const [rejecting, setRejecting] = useState(false);
+
+  useEffect(() => {
+    if (!doc.hasFile) return;
+    let url: string | null = null;
+    documentObjectUrl(doc.id).then((u) => { url = u; setPreview(u); }).catch((e) => setPreviewErr(errMsg(e)));
+    return () => { if (url) URL.revokeObjectURL(url); };
+  }, [doc.id, doc.hasFile]);
+
+  const review = useMutation({
+    mutationFn: (status?: "approved" | "rejected" | "pending") => adminReviewDocument(doc.id, {
+      ...(status ? { verificationStatus: status } : {}), reviewNotes: notes, expiryDate: expiry || null,
+    }),
+    onSuccess: (_r, status) => {
+      refresh();
+      toast(status === "approved" ? "Document approved — user notified" : status === "rejected" ? "Document rejected — user notified" : status === "pending" ? "Moved back to review" : "Saved");
+      if (status) onClose();
+    },
+    onError: (e) => toast(errMsg(e), "error"),
   });
 
-  const docLabel = DOC_TYPES.find((d) => d.key === doc.documentType)?.label || doc.documentType.replace(/_/g, " ");
+  const del = useMutation({
+    mutationFn: () => adminDeleteDocument(doc.id),
+    onSuccess: () => { refresh(); toast("Document deleted"); onClose(); },
+    onError: (e) => toast(errMsg(e), "error"),
+  });
+
+  const label = DOCUMENT_TYPES[doc.documentType] ?? doc.documentType;
+  const isPdf = doc.mimeType === "application/pdf";
+  const exp = expiryInfo(doc);
 
   return (
-    <>
-      <tr className="border-b border-white/[0.05] last:border-0 hover:bg-white/[0.02]">
-        <td className="px-4 py-3">
-          <div className="font-medium">{doc.userName}</div>
-          <div className="text-xs text-slate-500">{doc.userEmail}</div>
-        </td>
-        <td className="px-4 py-3">
-          <div className="text-slate-300 capitalize">{docLabel}</div>
-          {doc.fileName && <div className="text-xs text-slate-500 truncate max-w-[160px]">{doc.fileName}</div>}
-        </td>
-        <td className="px-4 py-3 text-slate-400">{fmt(doc.createdAt)}</td>
-        <td className="px-4 py-3">
-          <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS_COLORS[doc.verificationStatus] || STATUS_COLORS.pending}`}>
-            {doc.verificationStatus}
-          </span>
-        </td>
-        <td className="px-4 py-3">
-          <div className="flex items-center justify-end gap-2">
-            {doc.documentUrl && (
-              <a href={doc.documentUrl} target="_blank" rel="noopener noreferrer"
-                className="rounded-lg bg-white/5 px-2.5 py-1.5 text-xs text-slate-400 hover:text-white">View</a>
-            )}
-            {doc.verificationStatus === "pending" && (
-              <>
-                <button onClick={() => reviewMut.mutate({ id: doc.id, status: "approved" })} disabled={reviewMut.isPending}
-                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-400 hover:bg-emerald-500/25 disabled:opacity-50">
-                  <BadgeCheck className="h-3.5 w-3.5" /> Approve
-                </button>
-                <button onClick={() => { setShowReject(true); setNotes(""); }} disabled={reviewMut.isPending}
-                  className="inline-flex items-center gap-1 rounded-lg bg-red-500/15 px-2.5 py-1.5 text-xs font-semibold text-red-400 hover:bg-red-500/25 disabled:opacity-50">
-                  <XCircle className="h-3.5 w-3.5" /> Reject
-                </button>
-              </>
-            )}
+    <Drawer
+      title={`${label} — ${doc.userName}`}
+      subtitle={<span className="inline-flex items-center gap-2"><StatusPill status={doc.verificationStatus} /> {doc.userEmail}</span>}
+      onClose={onClose}
+      footer={rejecting ? (<>
+        <Button onClick={() => setRejecting(false)}>Back</Button>
+        <Button variant="danger" icon={XCircle} loading={review.isPending} disabled={!notes.trim()} onClick={() => review.mutate("rejected")}>Reject and notify user</Button>
+      </>) : (<>
+        <Button variant="ghost" icon={Trash2} className="mr-auto hover:text-red-300" onClick={async () => {
+          if (await confirm({ title: "Delete this document?", body: "The file is removed permanently. The user will need to upload it again.", confirmLabel: "Delete", danger: true })) del.mutate();
+        }}>Delete</Button>
+        {doc.verificationStatus !== "pending" && <Button icon={RotateCcw} onClick={() => review.mutate("pending")} loading={review.isPending && review.variables === "pending"}>Reopen</Button>}
+        {doc.verificationStatus !== "rejected" && <Button variant="danger" icon={XCircle} onClick={() => setRejecting(true)}>Reject</Button>}
+        {doc.verificationStatus !== "approved" && <Button variant="success" icon={BadgeCheck} loading={review.isPending && review.variables === "approved"} onClick={() => review.mutate("approved")}>Approve</Button>}
+      </>)}
+    >
+      <div className="space-y-5">
+        <div className="overflow-hidden rounded-xl border border-white/10 bg-black/40">
+          {!doc.hasFile ? (
+            <div className="flex items-center gap-2 p-6 text-sm text-amber-200"><AlertTriangle className="h-4 w-4" />No file attached to this record.</div>
+          ) : previewErr ? (
+            <div className="p-6"><ErrorBanner error={previewErr} /></div>
+          ) : !preview ? (
+            <div className="flex h-64 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-slate-500" /></div>
+          ) : isPdf ? (
+            <iframe src={preview} title={label} className="h-[420px] w-full bg-white" />
+          ) : (
+            <img src={preview} alt={label} className="max-h-[420px] w-full object-contain" />
+          )}
+        </div>
+        {doc.hasFile && (
+          <div className="flex items-center justify-between text-xs text-slate-500">
+            <span className="truncate">{doc.fileName}</span>
+            <button onClick={() => openDocumentFile(doc.id).catch((e) => toast(errMsg(e), "error"))} className="inline-flex items-center gap-1 text-brand-cyan hover:underline">
+              Open full size <ExternalLink className="h-3 w-3" />
+            </button>
           </div>
-        </td>
-      </tr>
-      {showReject && (
-        <tr className="border-b border-white/[0.05]">
-          <td colSpan={5} className="px-4 pb-3">
-            <div className="flex gap-2">
-              <textarea rows={2} placeholder="Rejection notes…" value={notes} onChange={(e) => setNotes(e.target.value)}
-                className="field flex-1 resize-none text-xs" />
-              <div className="flex flex-col gap-1.5">
-                <button onClick={() => reviewMut.mutate({ id: doc.id, status: "rejected", notes })} disabled={reviewMut.isPending}
-                  className="rounded-lg bg-red-500/15 px-3 py-1.5 text-xs font-semibold text-red-400 hover:bg-red-500/25 disabled:opacity-50">
-                  {reviewMut.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Confirm"}
-                </button>
-                <button onClick={() => setShowReject(false)} className="rounded-lg bg-white/5 px-3 py-1.5 text-xs text-slate-400 hover:text-white">
-                  Cancel
-                </button>
-              </div>
-            </div>
-          </td>
-        </tr>
-      )}
-    </>
+        )}
+
+        <dl className="grid grid-cols-2 gap-3 text-sm">
+          <div><dt className="text-xs text-slate-500">Submitted</dt><dd className="text-slate-200">{fmtDate(doc.submittedAt ?? doc.createdAt, true)}</dd></div>
+          <div><dt className="text-xs text-slate-500">Reviewed</dt><dd className="text-slate-200">{doc.reviewedAt ? `${fmtDate(doc.reviewedAt)}${doc.reviewerName ? ` by ${doc.reviewerName}` : ""}` : "—"}</dd></div>
+          <div><dt className="text-xs text-slate-500">Expiry</dt><dd className={exp.tone === "red" ? "text-red-300" : exp.tone === "amber" ? "text-amber-300" : "text-slate-200"}>{exp.label}</dd></div>
+        </dl>
+
+        <Field label="Expiry date" hint="Approved documents are flagged 30 days before they expire.">
+          <div className="flex gap-2">
+            <input type="date" className={inputClass} value={expiry} onChange={(e) => setExpiry(e.target.value)} />
+            <Button onClick={() => review.mutate(undefined)} loading={review.isPending && review.variables === undefined}>Save</Button>
+          </div>
+        </Field>
+
+        <Field label={rejecting ? "Reason shown to the user *" : "Notes"} hint={rejecting ? "Be specific so they can fix it on the next upload." : "Shown to the user if you reject the document."}>
+          <textarea rows={3} className={`${inputClass} resize-none`} value={notes} onChange={(e) => setNotes(e.target.value)}
+            placeholder={rejecting ? "e.g. The photo is blurry — the license number isn't readable." : ""} />
+        </Field>
+        {rejecting && (
+          <div className="flex flex-wrap gap-1.5">
+            {["Image is blurry or cut off", "Document is expired", "Name doesn't match the account", "Wrong document type"].map((t) => (
+              <button key={t} onClick={() => setNotes(t)} className="rounded-full bg-white/5 px-3 py-1 text-xs text-slate-300 hover:bg-white/10">{t}</button>
+            ))}
+          </div>
+        )}
+      </div>
+    </Drawer>
+  );
+}
+
+function UploadModal({ onClose }: { onClose: () => void }) {
+  const refresh = useRefreshDocs();
+  const { toast } = useAdminUi();
+  const [userId, setUserId] = useState("");
+  const [userQuery, setUserQuery] = useState("");
+  const [documentType, setDocumentType] = useState("drivers_license");
+  const [file, setFile] = useState<File | null>(null);
+  const [expiryDate, setExpiryDate] = useState("");
+  const [approve, setApprove] = useState(true);
+  const [error, setError] = useState("");
+
+  const { data: users = [] } = useQuery({ queryKey: ["admin-users"], queryFn: adminGetUsers });
+  const matches = users.filter((u) => !userQuery || `${u.name} ${u.email}`.toLowerCase().includes(userQuery.toLowerCase())).slice(0, 50);
+
+  const upload = useMutation({
+    mutationFn: async () => {
+      if (!file) throw new Error("Choose a file");
+      if (file.size > 10 * 1024 * 1024) throw new Error("Files must be under 10 MB");
+      return adminUploadDocument({
+        userId, documentType, documentData: await fileToBase64(file), fileName: file.name, mimeType: file.type,
+        expiryDate: expiryDate || undefined, approve,
+      });
+    },
+    onSuccess: () => { refresh(); toast("Document uploaded"); onClose(); },
+    onError: (e) => setError(errMsg(e)),
+  });
+
+  return (
+    <Modal title="Upload a document for a user" onClose={onClose} size="lg" footer={<>
+      <Button onClick={onClose}>Cancel</Button>
+      <Button variant="primary" icon={Upload} loading={upload.isPending} disabled={!userId || !file} onClick={() => { setError(""); upload.mutate(); }}>Upload</Button>
+    </>}>
+      <div className="space-y-4">
+        {error && <ErrorBanner error={error} />}
+        <Field label="User *">
+          <input className={`${inputClass} mb-2`} placeholder="Filter by name or email…" value={userQuery} onChange={(e) => setUserQuery(e.target.value)} />
+          <select className={inputClass} value={userId} onChange={(e) => setUserId(e.target.value)} size={Math.min(6, Math.max(2, matches.length))}>
+            {matches.map((u) => <option key={u.id} value={u.id}>{u.name} — {u.email}</option>)}
+          </select>
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Document type *">
+            <select className={inputClass} value={documentType} onChange={(e) => setDocumentType(e.target.value)}>
+              {Object.entries(DOCUMENT_TYPES).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+            </select>
+          </Field>
+          <Field label="Expiry date"><input type="date" className={inputClass} value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} /></Field>
+        </div>
+        <Field label="File *" hint="PDF, JPG, PNG or WEBP — up to 10 MB">
+          <input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            className="block w-full text-sm text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-white/10 file:px-3 file:py-2 file:text-sm file:font-semibold file:text-white hover:file:bg-white/15" />
+        </Field>
+        <div className="flex items-center justify-between rounded-xl border border-white/10 p-3">
+          <div><div className="text-sm font-semibold">Mark as approved</div><div className="text-xs text-slate-500">Use when you've already checked the original.</div></div>
+          <Toggle checked={approve} onChange={setApprove} label="Mark as approved" />
+        </div>
+        {approve && <Pill tone="green" icon={BadgeCheck}>Will be recorded as approved by you</Pill>}
+      </div>
+    </Modal>
   );
 }

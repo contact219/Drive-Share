@@ -1,110 +1,104 @@
 import { useQuery } from "@tanstack/react-query";
-import { Users, Car, Route, DollarSign, Clock, CheckCircle, Activity, ShieldCheck } from "lucide-react";
-import { adminGetStats, adminGetVerifications, adminGetTrips } from "../../lib/api";
+import { Link } from "react-router-dom";
+import { Users, Car, Route, DollarSign, ShieldCheck, FileText, AlertTriangle, MapPin, ArrowRight, CheckCircle } from "lucide-react";
+import { adminGetStats, adminGetOverview, adminGetTrips } from "../../lib/api";
 import { money } from "../../lib/format";
-
-const STATUS_COLORS: Record<string, string> = {
-  pending: "bg-amber-500/15 text-amber-300",
-  upcoming: "bg-brand-cyan/15 text-brand-cyan",
-  active: "bg-emerald-500/15 text-emerald-400",
-  completed: "bg-slate-500/15 text-slate-400",
-  cancelled: "bg-red-500/15 text-red-400",
-};
-
-function fmt(iso: string) {
-  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-}
+import { PageHeader, Card, StatusPill, timeAgo, fmtDate, Spinner } from "../../components/admin/ui";
 
 export default function Dashboard() {
   const { data: stats } = useQuery({ queryKey: ["admin-stats"], queryFn: adminGetStats, refetchInterval: 30_000 });
-  const { data: verifications = [] } = useQuery({ queryKey: ["admin-verifications"], queryFn: adminGetVerifications });
+  const { data: overview, isLoading } = useQuery({ queryKey: ["admin-overview"], queryFn: adminGetOverview, refetchInterval: 30_000 });
   const { data: trips = [] } = useQuery({ queryKey: ["admin-trips"], queryFn: adminGetTrips });
 
-  const pending = verifications.filter((v) => v.status === "pending");
-  const recentTrips = [...trips].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).slice(0, 8);
+  const recentTrips = [...trips].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).slice(0, 6);
+
+  const tasks = overview ? [
+    { to: "/admin/verifications", icon: ShieldCheck, n: overview.pendingVerifications, label: overview.pendingVerifications === 1 ? "listing waiting for review" : "listings waiting for review", tone: "amber" },
+    { to: "/admin/documents", icon: FileText, n: overview.pendingDocuments, label: overview.pendingDocuments === 1 ? "document to verify" : "documents to verify", tone: "amber" },
+    { to: "/admin/documents", icon: AlertTriangle, n: overview.expiringDocuments, label: overview.expiringDocuments === 1 ? "document expired or expiring within 30 days" : "documents expired or expiring within 30 days", tone: "red" },
+    { to: "/admin/service-areas", icon: MapPin, n: overview.activeAreas === 0 ? 1 : 0, label: "no active service areas — add your markets", tone: "amber" },
+  ].filter((t) => t.n > 0) : [];
 
   return (
     <div>
-      <h1 className="text-2xl font-extrabold tracking-tight">Dashboard</h1>
-      <p className="mt-1 text-sm text-slate-400">Platform overview at a glance.</p>
+      <PageHeader title="Dashboard" subtitle={`Platform overview · ${new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}`} />
 
-      {/* Stat cards */}
       <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard icon={Users} label="Total users" value={stats?.totalUsers ?? "—"} color="cyan" />
-        <StatCard icon={Car} label="Vehicles" value={stats ? `${stats.availableVehicles} / ${stats.totalVehicles}` : "—"} sub="available" color="amber" />
-        <StatCard icon={Route} label="Active trips" value={stats?.activeTrips ?? "—"} sub={`${stats?.upcomingTrips ?? 0} upcoming`} color="emerald" />
-        <StatCard icon={DollarSign} label="Total revenue" value={stats ? money(stats.totalRevenue) : "—"} sub={`${stats?.completedTrips ?? 0} completed trips`} color="purple" />
+        <StatCard icon={Users} label="Users" value={stats?.totalUsers ?? "—"} color="cyan" to="/admin/users" />
+        <StatCard icon={Car} label="Live vehicles" value={stats ? `${stats.availableVehicles}` : "—"} sub={stats ? `of ${stats.totalVehicles}` : undefined} color="amber" to="/admin/vehicles" />
+        <StatCard icon={Route} label="Active trips" value={stats?.activeTrips ?? "—"} sub={`${stats?.upcomingTrips ?? 0} upcoming`} color="emerald" to="/admin/trips" />
+        <StatCard icon={DollarSign} label="Gross bookings" value={stats ? money(stats.totalRevenue) : "—"} sub={`${stats?.completedTrips ?? 0} completed`} color="purple" to="/admin/payments" />
       </div>
 
-      <div className="mt-8 grid gap-6 xl:grid-cols-[1fr_320px]">
-        {/* Recent trips */}
+      <h2 className="mb-3 mt-8 text-sm font-bold uppercase tracking-wide text-slate-400">Needs attention</h2>
+      {isLoading ? <Spinner className="py-6" /> : tasks.length === 0 ? (
+        <Card className="flex items-center gap-3 p-4 text-sm text-slate-300"><CheckCircle className="h-5 w-5 text-emerald-400" />Nothing waiting on you. Reviews and documents are up to date.</Card>
+      ) : (
+        <div className="grid gap-3 md:grid-cols-2">
+          {tasks.map((t) => (
+            <Link key={t.label} to={t.to} className={`group flex items-center gap-3 rounded-2xl border p-4 transition ${t.tone === "red" ? "border-red-500/25 bg-red-500/5 hover:bg-red-500/10" : "border-amber-400/25 bg-amber-500/5 hover:bg-amber-500/10"}`}>
+              <t.icon className={`h-5 w-5 ${t.tone === "red" ? "text-red-300" : "text-amber-300"}`} />
+              <span className="flex-1 text-sm text-slate-200">{t.label.startsWith("no active") ? <b>{t.label}</b> : <><b className="text-white">{t.n}</b> {t.label}</>}</span>
+              <ArrowRight className="h-4 w-4 text-slate-500 transition group-hover:translate-x-0.5 group-hover:text-white" />
+            </Link>
+          ))}
+        </div>
+      )}
+
+      <div className="mt-8 grid gap-6 xl:grid-cols-[1fr_380px]">
         <div>
-          <h2 className="mb-4 text-base font-bold">Recent bookings</h2>
-          <div className="overflow-hidden rounded-2xl border border-white/10">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-sm font-bold uppercase tracking-wide text-slate-400">Recent bookings</h2>
+            <Link to="/admin/trips" className="text-xs text-brand-cyan hover:underline">All trips</Link>
+          </div>
+          <Card className="overflow-hidden">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-white/10 bg-white/[0.03] text-left text-xs text-slate-400">
-                  <th className="px-4 py-3">Trip ID</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Date</th>
-                  <th className="px-4 py-3 text-right">Amount</th>
+                <tr className="border-b border-white/10 bg-white/[0.03] text-left text-xs uppercase tracking-wide text-slate-400">
+                  <th className="px-4 py-3 font-semibold">Trip</th>
+                  <th className="px-4 py-3 font-semibold">Status</th>
+                  <th className="px-4 py-3 font-semibold">Starts</th>
+                  <th className="px-4 py-3 text-right font-semibold">Amount</th>
                 </tr>
               </thead>
               <tbody>
                 {recentTrips.length === 0 ? (
-                  <tr><td colSpan={4} className="px-4 py-8 text-center text-slate-500">No trips yet</td></tr>
+                  <tr><td colSpan={4} className="px-4 py-10 text-center text-slate-500">No bookings yet</td></tr>
                 ) : recentTrips.map((t) => (
-                  <tr key={t.id} className="border-b border-white/[0.05] last:border-0 hover:bg-white/[0.02]">
-                    <td className="px-4 py-3 font-mono text-xs text-slate-400">{t.id.slice(0, 8)}…</td>
-                    <td className="px-4 py-3">
-                      <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS_COLORS[t.status] || STATUS_COLORS.pending}`}>
-                        {t.status}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-slate-300">{fmt(t.startDate)}</td>
+                  <tr key={t.id} className="border-b border-white/[0.05] last:border-0">
+                    <td className="px-4 py-3 font-mono text-xs text-slate-400">#{t.id.slice(0, 8)}</td>
+                    <td className="px-4 py-3"><StatusPill status={t.status} /></td>
+                    <td className="px-4 py-3 text-slate-300">{fmtDate(t.startDate)}</td>
                     <td className="px-4 py-3 text-right font-semibold text-brand-cyan">{money(t.totalCost)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
+          </Card>
         </div>
 
-        {/* Pending verifications */}
         <div>
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-base font-bold">Pending verifications</h2>
-            {pending.length > 0 && (
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-amber-500 text-xs font-bold text-ink-900">{pending.length}</span>
-            )}
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-sm font-bold uppercase tracking-wide text-slate-400">Recent admin activity</h2>
+            <Link to="/admin/audit-log" className="text-xs text-brand-cyan hover:underline">Audit log</Link>
           </div>
-          <div className="space-y-3">
-            {pending.length === 0 ? (
-              <div className="rounded-2xl border border-white/10 p-6 text-center text-sm text-slate-500">
-                <CheckCircle className="mx-auto mb-2 h-6 w-6 text-emerald-400" /> All clear — no pending reviews
-              </div>
-            ) : pending.slice(0, 5).map((v) => (
-              <div key={v.id} className="rounded-2xl border border-amber-400/20 bg-amber-500/5 p-4">
-                <div className="flex items-start gap-3">
-                  {v.vehicle?.imageUrl && (
-                    <img src={v.vehicle.imageUrl} alt="" className="h-12 w-16 rounded-lg object-cover" />
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-semibold text-sm">{v.vehicle?.name || "Vehicle"}</p>
-                    <p className="text-xs text-slate-400">{v.ownerName}</p>
-                    <a href="/admin/verifications" className="mt-1 text-xs text-brand-cyan hover:underline">Review →</a>
-                  </div>
-                </div>
+          <Card className="divide-y divide-white/[0.05]">
+            {(overview?.recentActivity ?? []).length === 0 ? (
+              <p className="p-4 text-sm text-slate-500">No admin activity yet.</p>
+            ) : overview!.recentActivity.map((e) => (
+              <div key={e.id} className="px-4 py-3">
+                <p className="text-sm text-slate-200">{e.detail}</p>
+                <p className="mt-0.5 text-xs text-slate-500">{e.actorEmail ?? "System"} · {timeAgo(e.createdAt)}</p>
               </div>
             ))}
-          </div>
+          </Card>
         </div>
       </div>
     </div>
   );
 }
 
-function StatCard({ icon: Icon, label, value, sub, color }: { icon: any; label: string; value: string | number; sub?: string; color: string }) {
+function StatCard({ icon: Icon, label, value, sub, color, to }: { icon: any; label: string; value: string | number; sub?: string; color: string; to: string }) {
   const colors: Record<string, string> = {
     cyan: "text-brand-cyan bg-brand-cyan/10",
     amber: "text-brand-amber bg-brand-amber/10",
@@ -112,12 +106,10 @@ function StatCard({ icon: Icon, label, value, sub, color }: { icon: any; label: 
     purple: "text-purple-400 bg-purple-500/10",
   };
   return (
-    <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
-      <div className={`inline-flex rounded-xl p-2 ${colors[color]}`}>
-        <Icon className="h-5 w-5" />
-      </div>
-      <div className="mt-3 text-2xl font-black">{value}</div>
-      <div className="text-xs text-slate-400">{label}{sub && <> · {sub}</>}</div>
-    </div>
+    <Link to={to} className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 transition hover:border-white/20 hover:bg-white/[0.05]">
+      <div className={`inline-flex rounded-xl p-2 ${colors[color]}`}><Icon className="h-5 w-5" /></div>
+      <div className="mt-3 text-2xl font-black text-white">{value}{sub && <span className="ml-1.5 text-sm font-medium text-slate-500">{sub}</span>}</div>
+      <div className="text-xs text-slate-400">{label}</div>
+    </Link>
   );
 }

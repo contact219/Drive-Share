@@ -2,10 +2,13 @@ import { useState, useRef, useEffect } from "react";
 import { NavLink, Outlet, useNavigate, Link } from "react-router-dom";
 import {
   LayoutDashboard, Users, Car, Route, ShieldCheck, CreditCard, FileText,
-  LogOut, Menu, X, ChevronRight, Settings, ClipboardList, Search, MapPin, MessageSquare,
+  LogOut, Menu, X, ChevronRight, Settings, ClipboardList, Search, MapPin, MessageSquare, Download,
 } from "lucide-react";
+import { useInstallAction } from "./InstallApp";
+import { useAppManifest } from "../lib/install";
 import { useAuth } from "../lib/auth";
-import { adminGetUsers, adminGetVehicles, adminGetTrips } from "../lib/api";
+import { adminGetUsers, adminGetVehicles, adminGetTrips, adminGetOverview, AdminOverview } from "../lib/api";
+import { AdminUiProvider } from "./admin/ui";
 import { useQuery } from "@tanstack/react-query";
 
 const NAV = [
@@ -16,8 +19,8 @@ const NAV = [
     { to: "/admin/users",         label: "Users",         icon: Users },
     { to: "/admin/vehicles",      label: "Vehicles",      icon: Car },
     { to: "/admin/trips",         label: "Trips",         icon: Route },
-    { to: "/admin/verifications", label: "Verifications", icon: ShieldCheck },
-    { to: "/admin/documents",     label: "Documents",     icon: FileText },
+    { to: "/admin/verifications", label: "Verifications", icon: ShieldCheck, badge: "pendingVerifications" },
+    { to: "/admin/documents",     label: "Documents",     icon: FileText, badge: "pendingDocuments" },
     { to: "/admin/support",       label: "Support",       icon: MessageSquare },
   ]},
   { label: "Finance", items: [
@@ -107,6 +110,9 @@ export default function AdminLayout() {
   const [open, setOpen] = useState(false);
   const { user, signOut } = useAuth();
   const nav = useNavigate();
+  const { data: overview } = useQuery({ queryKey: ["admin-overview"], queryFn: adminGetOverview, refetchInterval: 60_000 });
+  useAppManifest("admin");
+  const install = useInstallAction("admin");
 
   const Sidebar = ({ onNav }: { onNav?: () => void }) => (
     <div className="flex h-full flex-col">
@@ -137,7 +143,14 @@ export default function AdminLayout() {
                 }
               >
                 <item.icon className="h-4 w-4 shrink-0" />
-                {item.label}
+                <span className="flex-1">{item.label}</span>
+                {(() => {
+                  const key = (item as { badge?: keyof AdminOverview }).badge;
+                  const n = key && overview ? Number(overview[key]) : 0;
+                  return n > 0 ? (
+                    <span className="rounded-full bg-amber-500 px-1.5 text-[10px] font-bold leading-4 text-ink-900">{n}</span>
+                  ) : null;
+                })()}
               </NavLink>
             ))}
           </div>
@@ -145,6 +158,14 @@ export default function AdminLayout() {
       </nav>
 
       <div className="border-t border-white/10 px-3 py-3">
+        {!install.installed && (
+          <button
+            onClick={() => { onNav?.(); install.start(); }}
+            className="mb-2 flex w-full items-center gap-2.5 rounded-xl border border-brand-cyan/30 bg-brand-cyan/10 px-3 py-2.5 text-sm font-semibold text-brand-cyan hover:bg-brand-cyan/15"
+          >
+            <Download className="h-4 w-4" /> Install admin app
+          </button>
+        )}
         <Link to="/" className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-slate-400 hover:text-slate-200">
           <ChevronRight className="h-4 w-4" /> Back to site
         </Link>
@@ -156,7 +177,8 @@ export default function AdminLayout() {
   );
 
   return (
-    <div className="flex h-screen overflow-hidden bg-[#0a0c10]">
+    <AdminUiProvider>
+    <div className="flex h-screen h-[100dvh] overflow-hidden bg-[#0a0c10]">
       {/* Desktop sidebar */}
       <aside className="hidden w-56 shrink-0 border-r border-white/10 bg-[#0d1117] lg:flex lg:flex-col">
         <Sidebar />
@@ -175,21 +197,32 @@ export default function AdminLayout() {
       {/* Main content */}
       <div className="flex flex-1 flex-col overflow-hidden">
         {/* Topbar (desktop: search / mobile: hamburger) */}
-        <div className="flex h-12 items-center justify-between gap-3 border-b border-white/10 px-4">
-          <button onClick={() => setOpen(true)} className="lg:hidden">
-            <Menu className="h-5 w-5 text-slate-400" />
+        <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-white/10 px-3 lg:h-12 lg:px-4">
+          <button onClick={() => setOpen(true)} aria-label="Open menu" className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-400 active:bg-white/10 lg:hidden">
+            <Menu className="h-5 w-5" />
           </button>
           <span className="text-sm font-bold lg:hidden">Rush Admin</span>
           <div className="hidden lg:flex">
             <GlobalSearch />
           </div>
-          <div className="w-8 lg:hidden" />
+          {!install.installed ? (
+            <button
+              onClick={install.start}
+              className="flex h-9 items-center gap-1.5 rounded-xl border border-brand-cyan/30 bg-brand-cyan/10 px-3 text-xs font-bold text-brand-cyan active:bg-brand-cyan/20 lg:hidden"
+            >
+              <Download className="h-4 w-4" /> Install
+            </button>
+          ) : <div className="w-10 lg:hidden" />}
         </div>
 
-        <main className="flex-1 overflow-y-auto p-6">
-          <Outlet />
+        <main className="flex-1 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6 lg:p-8">
+          <div className="mx-auto max-w-7xl">
+            <Outlet />
+          </div>
         </main>
       </div>
     </div>
+    {install.guide}
+    </AdminUiProvider>
   );
 }

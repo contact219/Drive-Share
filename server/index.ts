@@ -6,6 +6,7 @@ import { registerRoutes } from "./routes";
 import * as fs from "fs";
 import * as path from "path";
 import { seedIfEmpty } from "./seedIfEmpty";
+import { ensurePlatformSchema } from "./platform";
 
 const app = express();
 const log = console.log;
@@ -80,14 +81,14 @@ function setupCors(app: express.Application) {
 function setupBodyParsing(app: express.Application) {
   app.use(
     express.json({
-      limit: "5mb",
+      limit: "15mb",
       verify: (req, _res, buf) => {
         req.rawBody = buf;
       },
     }),
   );
 
-  app.use(express.urlencoded({ extended: false, limit: "5mb" }));
+  app.use(express.urlencoded({ extended: false, limit: "15mb" }));
 }
 
 export function setupRateLimiting(app: express.Application) {
@@ -275,6 +276,9 @@ function configureExpoAndLanding(app: express.Application) {
   });
 
   app.use("/assets", express.static(path.resolve(process.cwd(), "assets")));
+  // Identity documents are private: they're served only through the
+  // authenticated /api/documents/:id/file route, never as public static files.
+  app.use("/uploads/documents", (_req, res) => res.status(404).end());
   app.use("/uploads", express.static(path.resolve(process.cwd(), "uploads")));
   app.use(express.static(path.resolve(process.cwd(), "static-build")));
 
@@ -307,6 +311,7 @@ function setupErrorHandler(app: express.Application) {
 
   configureExpoAndLanding(app);
 
+  await ensurePlatformSchema();
   await seedIfEmpty();
 
   const server = await registerRoutes(app);
@@ -318,7 +323,7 @@ function setupErrorHandler(app: express.Application) {
     {
       port,
       host: "0.0.0.0",
-      reusePort: true,
+      reusePort: process.platform === "linux",
     },
     () => {
       log(`express server serving on port ${port}`);

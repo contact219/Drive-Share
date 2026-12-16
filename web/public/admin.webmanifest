@@ -1,0 +1,23 @@
+{
+  "id": "/admin",
+  "name": "Rush Admin",
+  "short_name": "Rush Admin",
+  "description": "Run the Rush marketplace: vehicles, verifications, documents and bookings.",
+  "start_url": "/admin?source=pwa",
+  "scope": "/admin",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#07090f",
+  "theme_color": "#07090f",
+  "categories": ["business", "productivity"],
+  "icons": [
+    { "src": "/icons/admin-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/admin-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/admin-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Verifications", "url": "/admin/verifications", "icons": [{ "src": "/icons/admin-icon-192.png", "sizes": "192x192" }] },
+    { "name": "Documents", "url": "/admin/documents", "icons": [{ "src": "/icons/admin-icon-192.png", "sizes": "192x192" }] },
+    { "name": "Vehicles", "url": "/admin/vehicles", "icons": [{ "src": "/icons/admin-icon-192.png", "sizes": "192x192" }] }
+  ]
+}

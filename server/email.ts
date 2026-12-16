@@ -1,14 +1,9 @@
 import * as nodemailer from "nodemailer";
-import * as fs from "node:fs";
-import * as path from "node:path";
-
-const CONFIG_PATH = path.join(process.cwd(), "platform-config.json");
+import { getSettings } from "./platform";
 
 function getSmtpConfig() {
-  try {
-    const cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));
-    if (cfg.smtpHost && cfg.smtpUser && cfg.smtpPass) return cfg;
-  } catch {}
+  const cfg = getSettings();
+  if (cfg.smtpHost && cfg.smtpUser && cfg.smtpPass) return cfg;
   return null;
 }
 
@@ -151,4 +146,16 @@ ${bookingCard([
 </div>
 <p style="color:#94a3b8;font-size:13px;">Reply via the <a href="https://rush-enterprise.com/messages" style="color:#22d3ee;">messages inbox</a> or reply to this email.</p>`
   ));
+}
+
+/** Sends a test message with the current SMTP settings. Throws if SMTP is not configured or sending fails. */
+export async function sendTestEmail(to: string) {
+  if (!getSmtpConfig()) {
+    throw new Error("SMTP is not configured. Fill in host, username and password first.");
+  }
+  await send(
+    to,
+    "Rush — test email",
+    `<div style="font-family:system-ui,sans-serif;padding:24px"><h2>Email is working</h2><p>This test was sent from the Rush admin console.</p></div>`,
+  );
 }

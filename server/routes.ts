@@ -6,7 +6,6 @@ import * as path from "node:path";
 import { storage } from "./storage";
 import {
   insertUserSchema,
-  insertVehicleSchema,
   insertTripSchema,
   insertReviewSchema,
   insertPushTokenSchema,
@@ -29,6 +28,8 @@ import {
 } from "./email";
 import { requireAuth, requireAdmin, signToken, type AuthenticatedRequest } from "./middleware";
 import { createRemoteJWKSet, jwtVerify } from "jose";
+import { registerAdminRoutes, storeDocumentFile, DOCUMENT_TYPES } from "./admin";
+import { audit, getSettings } from "./platform";
 
 const APPLE_JWKS = createRemoteJWKSet(new URL("https://appleid.apple.com/auth/keys"));
 
@@ -53,6 +54,8 @@ const APP_BASE_URL = process.env.APP_BASE_URL || process.env.REPLIT_DEV_DOMAIN
   : "https://localhost:5000";
 
 export async function registerRoutes(app: Express): Promise<Server> {
+  registerAdminRoutes(app);
+
   // ==================== PUBLIC ROUTES ====================
 
   app.get("/api/vehicles", async (req: Request, res: Response) => {
@@ -194,10 +197,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
       );
       const days = Math.max(1, Math.ceil(hours / 24));
 
+      const settings = getSettings();
+      if (hours < settings.minBookingHours) {
+        return res.status(400).json({ error: `Bookings must be at least ${settings.minBookingHours} hours` });
+      }
+      if (days > settings.maxBookingDays) {
+        return res.status(400).json({ error: `Bookings can be at most ${settings.maxBookingDays} days` });
+      }
+
       const pricePerDay = parseFloat(vehicle.pricePerHour);
       const baseCost = days * pricePerDay;
-      const insuranceCost = includeInsurance ? days * 15 : 0;
-      const serviceFee = baseCost * 0.1;
+      const insuranceCost = includeInsurance ? days * settings.insuranceRatePerDay : 0;
+      const serviceFee = baseCost * (settings.renterServiceFeePercent / 100);
       const totalCost = baseCost + insuranceCost + serviceFee;
 
       const isAvailable = await storage.checkAvailability(vehicleId, start, end);
@@ -467,6 +478,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ error: "Access denied" });
       }
 
+      if (getSettings().requireDocumentsToBook) {
+        const docs = await storage.getUserDocuments(tripData.userId);
+        const hasLicense = docs.some(
+          (d) => d.documentType === "drivers_license" && d.verificationStatus === "approved" &&
+            (!d.expiryDate || new Date(d.expiryDate).getTime() > Date.now()),
+        );
+        if (!hasLicense) {
+          return res.status(403).json({ error: "Upload your driver's license in your profile and wait for approval before booking." });
+        }
+      }
+
       const trip = await storage.createTrip(tripData);
 
       try {
@@ -725,24 +747,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ error: "Access denied" });
       }
 
-      if (
-        !["drivers_license", "insurance_card", "proof_of_identity"].includes(documentType)
-      ) {
+      if (!DOCUMENT_TYPES[documentType]) {
         return res.status(400).json({
-          error: "Invalid documentType. Must be: drivers_license, insurance_card, or proof_of_identity",
+          error: `Invalid documentType. Must be one of: ${Object.keys(DOCUMENT_TYPES).join(", ")}`,
         });
       }
 
       let documentUrl: string | null = null;
       if (documentData) {
-        const buffer = Buffer.from(documentData, "base64");
-        const extMap: Record<string, string> = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif" };
-        const ext = extMap[mimeType] || "bin";
-        const safeName = `doc_${Date.now()}_${crypto.randomBytes(6).toString("hex")}.${ext}`;
-        const docsDir = path.resolve(process.cwd(), "uploads", "documents");
-        fs.mkdirSync(docsDir, { recursive: true });
-        await fs.promises.writeFile(path.join(docsDir, safeName), buffer);
-        documentUrl = `/uploads/documents/${safeName}`;
+        const stored = await storeDocumentFile(documentData, mimeType);
+        if ("error" in stored) return res.status(400).json({ error: stored.error });
+        documentUrl = stored.url;
       }
 
       const doc = await storage.createUserDocument({
@@ -876,9 +891,48 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch("/api/owner/profile/:id", requireAuth, async (req: Request, res: Response) => {
+  /** The caller's own owner profile, or null. Admins may act on any profile. */
+  async function callerOwnerProfile(req: AuthenticatedRequest) {
+    return (await storage.getOwnerProfile(req.user!.id)) || null;
+  }
+
+  /** Loads an owner_vehicles row and checks the caller owns it (or is an admin). */
+  async function loadOwnedListing(req: AuthenticatedRequest, res: Response, ownerVehicleId: string) {
+    const { db } = await import("./db");
+    const { ownerVehicles } = await import("@shared/schema");
+    const { eq } = await import("drizzle-orm");
+    const [listing] = await db.select().from(ownerVehicles).where(eq(ownerVehicles.id, ownerVehicleId));
+    if (!listing) {
+      res.status(404).json({ error: "Listing not found" });
+      return null;
+    }
+    if (!req.user!.isAdmin) {
+      const profile = await callerOwnerProfile(req);
+      if (!profile || profile.id !== listing.ownerId) {
+        res.status(403).json({ error: "Access denied" });
+        return null;
+      }
+    }
+    return listing;
+  }
+
+  async function latestVerification(vehicleId: string, ownerId: string) {
+    const all = await storage.getAllVerifications();
+    return all.find((v) => v.vehicleId === vehicleId && v.ownerId === ownerId) || null;
+  }
+
+  app.patch("/api/owner/profile/:id", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const profile = await storage.updateOwnerProfile(req.params.id, req.body);
+      const mine = await callerOwnerProfile(req);
+      if (!req.user!.isAdmin && mine?.id !== req.params.id) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+      // Hosts may edit their bio and payout method; status and earnings are admin-controlled.
+      const { bio, payoutMethod } = req.body ?? {};
+      const updates: Record<string, unknown> = {};
+      if (bio !== undefined) updates.bio = bio;
+      if (payoutMethod !== undefined) updates.payoutMethod = payoutMethod;
+      const profile = await storage.updateOwnerProfile(req.params.id, updates as any);
       if (!profile) {
         return res.status(404).json({ error: "Profile not found" });
       }
@@ -891,22 +945,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get(
     "/api/owner/:ownerId/vehicles",
     requireAuth,
-    async (req: Request, res: Response) => {
+    async (req: AuthenticatedRequest, res: Response) => {
       try {
-        const ownerVehicles = await storage.getOwnerVehicles(req.params.ownerId);
+        if (!req.user!.isAdmin) {
+          const mine = await callerOwnerProfile(req);
+          if (mine?.id !== req.params.ownerId) return res.status(403).json({ error: "Access denied" });
+        }
+        const [ownerVehicles, verifications] = await Promise.all([
+          storage.getOwnerVehicles(req.params.ownerId),
+          storage.getAllVerifications(),
+        ]);
         const enriched = await Promise.all(
           ownerVehicles.map(async (ov) => {
             const vehicle = await storage.getVehicle(ov.vehicleId);
-            const verification = vehicle
-              ? (await storage.getAllVerifications()).find(
-                  (v) => v.vehicleId === vehicle.id && v.ownerId === ov.ownerId,
-                )
-              : null;
+            const verification = verifications.find(
+              (v) => v.vehicleId === ov.vehicleId && v.ownerId === ov.ownerId,
+            );
             return {
               ...ov,
               vehicle: vehicle || null,
               verificationStatus: verification?.status || null,
-              verificationNotes: verification?.reviewNotes || null,
+              verificationNotes: verification?.rejectionReason || verification?.reviewNotes || null,
             };
           }),
         );
@@ -967,56 +1026,98 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/owner/vehicles", requireAuth, async (req: Request, res: Response) => {
+  app.post("/api/owner/vehicles", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const { ownerId, vehicleData } = req.body;
+      const { ownerId, vehicleData } = req.body ?? {};
+      const mine = await callerOwnerProfile(req);
+      if (!mine || (ownerId && ownerId !== mine.id && !req.user!.isAdmin)) {
+        return res.status(403).json({ error: "Become a host before listing a vehicle" });
+      }
+      const required = ["brand", "model", "year", "type", "pricePerHour", "imageUrl", "seats", "fuelType", "transmission", "locationAddress"];
+      const missing = required.filter((k) => vehicleData?.[k] === undefined || vehicleData?.[k] === "");
+      if (missing.length) {
+        return res.status(400).json({ error: `Missing: ${missing.join(", ")}` });
+      }
+      const price = Number(vehicleData.pricePerHour);
+      if (!Number.isFinite(price) || price <= 0) {
+        return res.status(400).json({ error: "Price must be greater than 0" });
+      }
 
       const vehicle = await storage.createVehicle({
-        ...vehicleData,
+        name: vehicleData.name || `${vehicleData.brand} ${vehicleData.model}`,
+        brand: String(vehicleData.brand),
+        model: String(vehicleData.model),
+        year: Number(vehicleData.year),
+        type: String(vehicleData.type).toLowerCase(),
+        pricePerHour: price.toFixed(2),
+        imageUrl: String(vehicleData.imageUrl),
+        seats: Number(vehicleData.seats),
+        fuelType: String(vehicleData.fuelType).toLowerCase(),
+        transmission: String(vehicleData.transmission).toLowerCase(),
+        features: Array.isArray(vehicleData.features) ? vehicleData.features : [],
+        locationAddress: String(vehicleData.locationAddress),
+        locationLat: vehicleData.locationLat || null,
+        locationLng: vehicleData.locationLng || null,
         isAvailable: false,
-      });
+      } as any);
 
       const ownerVehicle = await storage.createOwnerVehicle({
-        ownerId,
+        ownerId: mine.id,
         vehicleId: vehicle.id,
         listingStatus: "pending",
       });
 
       await storage.createVerification({
         vehicleId: vehicle.id,
-        ownerId,
+        ownerId: mine.id,
         status: "pending",
       });
 
       res.status(201).json({ vehicle, ownerVehicle });
     } catch (error) {
+      console.error("create listing failed:", error);
       res.status(500).json({ error: "Failed to create vehicle listing" });
     }
   });
 
-  app.patch("/api/owner/vehicles/:id", requireAuth, async (req: Request, res: Response) => {
+  app.patch("/api/owner/vehicles/:id", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const { vehicleData, ...ownerVehicleUpdates } = req.body;
+      const listing = await loadOwnedListing(req, res, req.params.id);
+      if (!listing) return;
+      const { vehicleData, listingStatus } = req.body ?? {};
 
-      const ownerVehicle = await storage.updateOwnerVehicle(
-        req.params.id,
-        ownerVehicleUpdates,
-      );
-      if (!ownerVehicle) {
-        return res.status(404).json({ error: "Owner vehicle not found" });
+      if (listingStatus !== undefined) {
+        if (!["active", "paused"].includes(listingStatus)) {
+          return res.status(400).json({ error: "listingStatus must be active or paused" });
+        }
+        if (listingStatus === "active") {
+          const verification = await latestVerification(listing.vehicleId, listing.ownerId);
+          if (verification?.status !== "approved") {
+            return res.status(409).json({ error: "This car can go live once our team approves it" });
+          }
+        }
       }
 
-      if (ownerVehicleUpdates.listingStatus === "active") {
-        await storage.updateVehicle(ownerVehicle.vehicleId, { isAvailable: true });
-      } else if (
-        ownerVehicleUpdates.listingStatus === "paused" ||
-        ownerVehicleUpdates.listingStatus === "pending"
-      ) {
-        await storage.updateVehicle(ownerVehicle.vehicleId, { isAvailable: false });
+      const ownerVehicle = await storage.updateOwnerVehicle(listing.id, {
+        ...(listingStatus !== undefined ? { listingStatus } : {}),
+      });
+
+      if (listingStatus !== undefined) {
+        await storage.updateVehicle(listing.vehicleId, { isAvailable: listingStatus === "active" });
       }
 
-      if (vehicleData) {
-        await storage.updateVehicle(ownerVehicle.vehicleId, vehicleData);
+      if (vehicleData && typeof vehicleData === "object") {
+        const editable = ["name", "pricePerHour", "imageUrl", "features", "locationAddress", "locationLat", "locationLng", "seats"];
+        const updates: Record<string, unknown> = {};
+        for (const k of editable) if (k in vehicleData) updates[k] = vehicleData[k];
+        if (Object.keys(updates).length) await storage.updateVehicle(listing.vehicleId, updates as any);
+
+        // A rejected listing goes back into the review queue once the host edits it.
+        const verification = await latestVerification(listing.vehicleId, listing.ownerId);
+        if (verification?.status === "rejected") {
+          await storage.updateVerification(verification.id, { status: "pending", submittedAt: new Date(), decidedAt: null } as any);
+          await storage.updateOwnerVehicle(listing.id, { listingStatus: "pending" });
+        }
       }
 
       res.json(ownerVehicle);
@@ -1025,9 +1126,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete("/api/owner/vehicles/:id", requireAuth, async (req: Request, res: Response) => {
+  app.delete("/api/owner/vehicles/:id", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
-      await storage.deleteOwnerVehicle(req.params.id);
+      const listing = await loadOwnedListing(req, res, req.params.id);
+      if (!listing) return;
+      // Unlisting keeps the vehicle row (trips may reference it) but hides it everywhere.
+      await storage.updateVehicle(listing.vehicleId, { isAvailable: false });
+      await storage.deleteOwnerVehicle(listing.id);
       res.status(204).send();
     } catch (error) {
       res.status(500).json({ error: "Failed to delete owner vehicle" });
@@ -1037,8 +1142,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post(
     "/api/owner/vehicles/:vehicleId/availability",
     requireAuth,
-    async (req: Request, res: Response) => {
+    async (req: AuthenticatedRequest, res: Response) => {
       try {
+        const mine = await callerOwnerProfile(req);
+        const owns = mine && (await storage.getOwnerVehicles(mine.id)).some((ov) => ov.vehicleId === req.params.vehicleId);
+        if (!owns && !req.user!.isAdmin) return res.status(403).json({ error: "Access denied" });
         const { startTime, endTime, isBlocked } = req.body;
         const slot = await storage.createAvailabilitySlot({
           vehicleId: req.params.vehicleId,
@@ -1057,8 +1165,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.delete(
     "/api/owner/availability/:id",
     requireAuth,
-    async (req: Request, res: Response) => {
+    async (req: AuthenticatedRequest, res: Response) => {
       try {
+        if (!req.user!.isAdmin) {
+          const { db } = await import("./db");
+          const { availabilitySlots } = await import("@shared/schema");
+          const { eq } = await import("drizzle-orm");
+          const [slot] = await db.select().from(availabilitySlots).where(eq(availabilitySlots.id, req.params.id));
+          const mine = await callerOwnerProfile(req);
+          const owns = slot && mine && (await storage.getOwnerVehicles(mine.id)).some((ov) => ov.vehicleId === slot.vehicleId);
+          if (!owns) return res.status(403).json({ error: "Access denied" });
+        }
         await storage.deleteAvailabilitySlot(req.params.id);
         res.status(204).send();
       } catch (error) {
@@ -1491,6 +1608,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
     "/api/admin/migrate-from-dev",
     requireAdmin,
     async (req: Request, res: Response) => {
+      if (process.env.ALLOW_DEV_RESET !== "true") {
+        return res.status(403).json({ error: "Database reset is disabled. Set ALLOW_DEV_RESET=true on a non-production server to enable it." });
+      }
       try {
         const result = await migrateToDevState();
         res.json(result);
@@ -1580,6 +1700,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
 
       const { password: _, ...userWithoutPassword } = user;
+      await audit({ id: (req as AuthenticatedRequest).user!.id, email: (req as AuthenticatedRequest).user!.email }, "user.created", `Created ${isAdmin ? "admin" : "user"} account ${email}`, { type: "user", id: user.id });
       res.status(201).json(userWithoutPassword);
     } catch (error) {
       res.status(500).json({ error: "Failed to create user" });
@@ -1611,6 +1732,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
 
         const { password: _, ...userWithoutPassword } = updatedUser;
+        await audit({ id: (req as AuthenticatedRequest).user!.id, email: (req as AuthenticatedRequest).user!.email }, "user.password_reset", `Reset password for ${updatedUser.email}`, { type: "user", id: userId });
         res.json(userWithoutPassword);
       } catch (error) {
         res.status(500).json({ error: "Failed to update password" });
@@ -1618,25 +1740,42 @@ export async function registerRoutes(app: Express): Promise<Server> {
     },
   );
 
-  app.patch("/api/admin/users/:id", requireAdmin, async (req: Request, res: Response) => {
+  app.patch("/api/admin/users/:id", requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const { password, ...safeUpdates } = req.body;
-      const user = await storage.updateUser(req.params.id, safeUpdates);
+      // Only these fields can be changed from the admin console.
+      const allowed = ["name", "phone", "isAdmin", "isOwner"] as const;
+      const safeUpdates: Record<string, unknown> = {};
+      for (const key of allowed) if (key in (req.body ?? {})) safeUpdates[key] = req.body[key];
+      if (Object.keys(safeUpdates).length === 0) {
+        return res.status(400).json({ error: "Nothing to update" });
+      }
+      if (req.params.id === req.user!.id && safeUpdates.isAdmin === false) {
+        return res.status(400).json({ error: "You can't remove your own admin access" });
+      }
+      const user = await storage.updateUser(req.params.id, safeUpdates as any);
       if (!user) {
         return res.status(404).json({ error: "User not found" });
       }
       const { password: _, ...userWithoutPassword } = user;
+      const detail = "isAdmin" in safeUpdates
+        ? `${safeUpdates.isAdmin ? "Granted" : "Removed"} admin access for ${user.email}`
+        : `Edited ${user.email}: ${Object.keys(safeUpdates).join(", ")}`;
+      await audit({ id: req.user!.id, email: req.user!.email }, "user.updated", detail, { type: "user", id: user.id });
       res.json(userWithoutPassword);
     } catch (error) {
       res.status(500).json({ error: "Failed to update user" });
     }
   });
 
-  app.delete("/api/admin/users/:id", requireAdmin, async (req: Request, res: Response) => {
+  app.delete("/api/admin/users/:id", requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      if (req.params.id === req.user!.id) {
+        return res.status(400).json({ error: "You can't delete your own account from the admin console" });
+      }
       const user = await storage.getUser(req.params.id);
       if (!user) return res.status(404).json({ error: "User not found" });
       await storage.deleteUser(req.params.id);
+      await audit({ id: req.user!.id, email: req.user!.email }, "user.deleted", `Deleted account ${user.email}`, { type: "user", id: user.id });
       res.json({ success: true });
     } catch (error: any) {
       const msg: string = error?.message || error?.detail || "";
@@ -1645,46 +1784,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(409).json({ error: "Cannot delete this user — they have existing trips, bookings, or other records. Remove those first." });
       }
       res.status(500).json({ error: "Failed to delete user" });
-    }
-  });
-
-  app.get("/api/admin/vehicles", requireAdmin, async (_req: Request, res: Response) => {
-    try {
-      const vehicles = await storage.getAllVehicles();
-      res.json(vehicles);
-    } catch (error) {
-      res.status(500).json({ error: "Failed to fetch vehicles" });
-    }
-  });
-
-  app.post("/api/admin/vehicles", requireAdmin, async (req: Request, res: Response) => {
-    try {
-      const vehicleData = insertVehicleSchema.parse(req.body);
-      const vehicle = await storage.createVehicle(vehicleData);
-      res.status(201).json(vehicle);
-    } catch (error) {
-      res.status(500).json({ error: "Failed to create vehicle" });
-    }
-  });
-
-  app.patch("/api/admin/vehicles/:id", requireAdmin, async (req: Request, res: Response) => {
-    try {
-      const vehicle = await storage.updateVehicle(req.params.id, req.body);
-      if (!vehicle) {
-        return res.status(404).json({ error: "Vehicle not found" });
-      }
-      res.json(vehicle);
-    } catch (error) {
-      res.status(500).json({ error: "Failed to update vehicle" });
-    }
-  });
-
-  app.delete("/api/admin/vehicles/:id", requireAdmin, async (req: Request, res: Response) => {
-    try {
-      await storage.deleteVehicle(req.params.id);
-      res.status(204).send();
-    } catch (error) {
-      res.status(500).json({ error: "Failed to delete vehicle" });
     }
   });
 
@@ -1764,120 +1863,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/admin/verifications", requireAdmin, async (_req: Request, res: Response) => {
-    try {
-      const verifications = await storage.getAllVerifications();
-      const enrichedVerifications = await Promise.all(
-        verifications.map(async (v) => {
-          const vehicle = await storage.getVehicle(v.vehicleId);
-          const ownerProfile = v.ownerId ? await db_getOwnerProfileById(v.ownerId) : null;
-          const owner = ownerProfile ? await storage.getUser(ownerProfile.userId) : null;
-          return {
-            ...v,
-            vehicle,
-            ownerName: owner?.name || "Unknown",
-            ownerEmail: owner?.email || "Unknown",
-          };
-        }),
-      );
-      res.json(enrichedVerifications);
-    } catch (error) {
-      res.status(500).json({ error: "Failed to fetch verifications" });
-    }
-  });
-
-  app.get(
-    "/api/admin/verifications/pending",
-    requireAdmin,
-    async (_req: Request, res: Response) => {
-      try {
-        const verifications = await storage.getPendingVerifications();
-        const enrichedVerifications = await Promise.all(
-          verifications.map(async (v) => {
-            const vehicle = await storage.getVehicle(v.vehicleId);
-            const ownerProfile = v.ownerId ? await db_getOwnerProfileById(v.ownerId) : null;
-            const owner = ownerProfile ? await storage.getUser(ownerProfile.userId) : null;
-            return {
-              ...v,
-              vehicle,
-              ownerName: owner?.name || "Unknown",
-              ownerEmail: owner?.email || "Unknown",
-            };
-          }),
-        );
-        res.json(enrichedVerifications);
-      } catch (error) {
-        res.status(500).json({ error: "Failed to fetch pending verifications" });
-      }
-    },
-  );
-
-  app.patch(
-    "/api/admin/verifications/:id/decision",
-    requireAdmin,
-    async (req: Request, res: Response) => {
-      try {
-        const { status, reviewerId, reviewNotes, rejectionReason } = req.body;
-
-        if (!["approved", "rejected"].includes(status)) {
-          return res.status(400).json({ error: "Invalid status" });
-        }
-
-        const verification = await storage.updateVerification(req.params.id, {
-          status,
-          reviewerId,
-          reviewNotes,
-          rejectionReason: status === "rejected" ? rejectionReason : null,
-          decidedAt: new Date(),
-        });
-
-        if (!verification) {
-          return res.status(404).json({ error: "Verification not found" });
-        }
-
-        if (status === "approved") {
-          await storage.updateVehicle(verification.vehicleId, { isAvailable: true });
-          if (verification.ownerId) {
-            const ownerVehicles = await storage.getOwnerVehicles(verification.ownerId);
-            const ownerVehicle = ownerVehicles.find(
-              (ov) => ov.vehicleId === verification.vehicleId,
-            );
-            if (ownerVehicle) {
-              await storage.updateOwnerVehicle(ownerVehicle.id, { listingStatus: "active" });
-            }
-          }
-        }
-
-        try {
-          const vehicle = await storage.getVehicle(verification.vehicleId);
-          if (verification.ownerId && vehicle) {
-            const ownerProfile = await db_getOwnerProfileById(verification.ownerId);
-            if (ownerProfile) {
-              const owner = await storage.getUser(ownerProfile.userId);
-              if (owner && owner.email) {
-                if (status === "approved") {
-                  sendVehicleVerificationApprovedEmail(owner.email, owner.name, vehicle.name).catch(
-                    (err) => console.error("Failed to send approval email:", err),
-                  );
-                } else {
-                  sendVehicleVerificationRejectedEmail(owner.email, owner.name, vehicle.name, rejectionReason).catch(
-                    (err) => console.error("Failed to send rejection email:", err),
-                  );
-                }
-              }
-            }
-          }
-        } catch (emailError) {
-          console.error("Email notification error (non-blocking):", emailError);
-        }
-
-        res.json(verification);
-      } catch (error) {
-        res.status(500).json({ error: "Failed to update verification" });
-      }
-    },
-  );
-
   app.get("/api/admin/insurance", requireAdmin, async (_req: Request, res: Response) => {
     try {
       const policies = await storage.getInsurancePolicies();
@@ -1924,6 +1909,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if ((payment as any).tripId) {
         await storage.updateTrip((payment as any).tripId, { status: "cancelled" });
       }
+      await audit({ id: (req as AuthenticatedRequest).user!.id, email: (req as AuthenticatedRequest).user!.email }, "payment.refunded", `Marked payment ${payment.id} ($${payment.amount}) as refunded`, { type: "payment", id: payment.id });
       res.json(payment);
     } catch (error) {
       res.status(500).json({ error: "Failed to process refund" });
@@ -1953,162 +1939,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/admin/user-documents", requireAdmin, async (req: Request, res: Response) => {
-    try {
-      const status = req.query.status as string;
-      let docs;
-      if (status === "pending") {
-        docs = await storage.getPendingUserDocuments();
-      } else {
-        docs = await storage.getAllUserDocuments();
-      }
-
-      const docsWithUsers = await Promise.all(
-        docs.map(async (doc) => {
-          const user = await storage.getUser(doc.userId);
-          return {
-            ...doc,
-            userName: user?.name || "Unknown User",
-            userEmail: user?.email || "",
-          };
-        }),
-      );
-
-      res.json(docsWithUsers);
-    } catch (error) {
-      res.status(500).json({ error: "Failed to fetch user documents" });
-    }
-  });
-
-  app.patch(
-    "/api/admin/user-documents/:id",
-    requireAdmin,
-    async (req: Request, res: Response) => {
-      try {
-        const { verificationStatus, reviewNotes, reviewerId } = req.body;
-
-        if (
-          !verificationStatus ||
-          !["approved", "rejected"].includes(verificationStatus)
-        ) {
-          return res.status(400).json({
-            error: "verificationStatus must be 'approved' or 'rejected'",
-          });
-        }
-
-        const doc = await storage.updateUserDocument(req.params.id, {
-          verificationStatus,
-          reviewNotes: reviewNotes || null,
-          reviewerId: reviewerId || null,
-          reviewedAt: new Date(),
-        });
-
-        if (!doc) {
-          return res.status(404).json({ error: "Document not found" });
-        }
-
-        try {
-          const notifTitle = verificationStatus === "approved" ? "Document approved" : "Document rejected";
-          const docLabel = doc.documentType.replace(/_/g, " ");
-          const notifBody = verificationStatus === "approved" ? "Your " + docLabel + " was approved." : "Your " + docLabel + " was rejected. Please re-upload a clearer copy.";
-          await storage.createNotification({ userId: doc.userId, type: "document_" + verificationStatus, title: notifTitle, body: notifBody, link: "/profile" });
-        } catch {}
-
-        res.json(doc);
-      } catch (error) {
-        res.status(500).json({ error: "Failed to update document" });
-      }
-    },
-  );
-
-  // ── Platform config (file-backed) ─────────────────────────────────────────
-  const CONFIG_PATH = path.join(process.cwd(), "platform-config.json");
-  const AUDIT_PATH = path.join(process.cwd(), "audit-log.json");
-
-  function readConfig(): Record<string, any> {
-    try { return JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8")); } catch { return {}; }
-  }
-  function writeConfig(cfg: Record<string, any>) {
-    fs.writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2), "utf8");
-  }
-  function appendAudit(entry: { adminId: string; adminEmail: string; action: string; detail: string }) {
-    let log: any[] = [];
-    try { log = JSON.parse(fs.readFileSync(AUDIT_PATH, "utf8")); } catch { log = []; }
-    log.unshift({ ts: new Date().toISOString(), ...entry });
-    if (log.length > 1000) log = log.slice(0, 1000);
-    fs.writeFileSync(AUDIT_PATH, JSON.stringify(log, null, 2), "utf8");
-  }
-
-  // ── Service Areas ──────────────────────────────────────────────────────────
-  const AREAS_KEY = "serviceAreas";
-  function readAreas(): any[] {
-    return readConfig()[AREAS_KEY] || [];
-  }
-
-  // Public: active areas only
-  app.get("/api/service-areas", async (_req: Request, res: Response) => {
-    res.json(readAreas().filter((a: any) => a.active));
-  });
-
-  // Admin: all areas
-  app.get("/api/admin/service-areas", requireAdmin, async (_req: Request, res: Response) => {
-    res.json(readAreas());
-  });
-
-  app.put("/api/admin/service-areas", requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
-    const { areas } = req.body;
-    if (!Array.isArray(areas)) return res.status(400).json({ error: "areas must be an array" });
-    const cfg = { ...readConfig(), [AREAS_KEY]: areas };
-    writeConfig(cfg);
-    appendAudit({ adminId: req.user!.id, adminEmail: req.user!.email, action: "service_areas_updated", detail: `Updated service areas: ${areas.map((a: any) => `${a.city}, ${a.stateCode}`).join(", ")}` });
-    res.json(areas);
-  });
-
-  app.get("/api/admin/config", requireAdmin, async (_req: Request, res: Response) => {
-    res.json({ platformFeePercent: 12, insuranceRatePerDay: 15, minBookingHours: 2, ...readConfig() });
-  });
-
-  app.put("/api/admin/config", requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
-    const cfg = { ...readConfig(), ...req.body };
-    writeConfig(cfg);
-    appendAudit({ adminId: req.user!.id, adminEmail: req.user!.email, action: "config_update", detail: `Updated platform config: ${Object.keys(req.body).join(", ")}` });
-    res.json(cfg);
-  });
-
-  app.get("/api/admin/audit-log", requireAdmin, async (_req: Request, res: Response) => {
-    try { res.json(JSON.parse(fs.readFileSync(AUDIT_PATH, "utf8"))); } catch { res.json([]); }
-  });
-
-  // ── Admin: per-user documents ──────────────────────────────────────────────
-  app.get("/api/admin/users/:id/documents", requireAdmin, async (req: Request, res: Response) => {
-    try {
-      const docs = await storage.getUserDocuments(req.params.id);
-      const user = await storage.getUser(req.params.id);
-      const enriched = docs.map((d) => ({ ...d, userName: user?.name || "Unknown", userEmail: user?.email || "" }));
-      res.json(enriched);
-    } catch { res.status(500).json({ error: "Failed to fetch user documents" }); }
-  });
-
-  app.post("/api/admin/user-documents", requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
-    try {
-      const { userId, documentType, notes } = req.body;
-      if (!userId || !documentType) return res.status(400).json({ error: "userId and documentType required" });
-      const doc = await storage.createUserDocument({
-        userId,
-        documentType,
-        documentData: null,
-        fileName: null,
-        mimeType: null,
-        expiryDate: null,
-        verificationStatus: "pending",
-        submittedAt: new Date(),
-        reviewNotes: notes || null,
-      });
-      appendAudit({ adminId: req.user!.id, adminEmail: req.user!.email, action: "document_created", detail: `Created ${documentType} record for user ${userId}` });
-      res.status(201).json(doc);
-    } catch { res.status(500).json({ error: "Failed to create document" }); }
-  });
-
   // ── Manual payment (file-ledger — payments table requires real tripId FK) ──
   const MANUAL_PAYMENTS_PATH = path.join(process.cwd(), "manual-payments.json");
   function readManualPayments(): any[] {
@@ -2120,7 +1950,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { userId, amount, description } = req.body;
       if (!userId || !amount) return res.status(400).json({ error: "userId and amount required" });
       const amountStr = Number(amount).toFixed(2);
-      const fee = (Number(amount) * 0.12).toFixed(2);
+      const fee = (Number(amount) * (getSettings().hostPlatformFeePercent / 100)).toFixed(2);
       const payout = (Number(amount) - Number(fee)).toFixed(2);
       const entry = {
         id: `MANUAL-${Date.now()}`,
@@ -2133,7 +1963,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const ledger = readManualPayments();
       ledger.unshift(entry);
       fs.writeFileSync(MANUAL_PAYMENTS_PATH, JSON.stringify(ledger, null, 2), "utf8");
-      appendAudit({ adminId: req.user!.id, adminEmail: req.user!.email, action: "manual_charge", detail: `Manual charge $${amountStr} for user ${userId}: ${description}` });
+      await audit({ id: req.user!.id, email: req.user!.email }, "payment.manual_charge", `Manual charge $${amountStr} for user ${userId}: ${description}`, { type: "user", id: userId });
       res.status(201).json(entry);
     } catch { res.status(500).json({ error: "Failed to create manual payment" }); }
   });
