@@ -41,6 +41,23 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
       openGraph: { title, description, url: `/cars/in/${c.slug}`, siteName: "Rush", type: "website" },
     };
   }
+  if (params.slug?.[0] === "cars-for-sale") {
+    const id = params.slug[1];
+    if (!id) {
+      return { ...base, title: "Cars for sale: inspected used cars from Rush", description: "Buy an inspected, reconditioned used car from Rush. Ask a question, book a test drive, or hold a car with a refundable deposit.", alternates: { canonical: "/cars-for-sale" } };
+    }
+    const { data: car, status } = await apiFetch<{ title: string; askingPrice: string; mileage: number | null; images: string[]; status: string }>(`/sales/${encodeURIComponent(id)}`, 0);
+    if (status === 404) return { ...base, robots: { index: false, follow: true } };
+    if (!car) return base;
+    const title = `${car.title} for sale | Rush`;
+    const description = `${car.title}${car.mileage != null ? `, ${car.mileage.toLocaleString("en-US")} miles` : ""}, $${Math.round(Number(car.askingPrice)).toLocaleString("en-US")}. Inspected and reconditioned by Rush. Book a test drive or hold it with a refundable deposit.`;
+    return {
+      ...base, title, description,
+      ...(car.status === "sold" ? { robots: { index: false, follow: true } } : {}),
+      alternates: { canonical: `/cars-for-sale/${id}` },
+      openGraph: { title, description, url: `/cars-for-sale/${id}`, siteName: "Rush", type: "website", ...(car.images[0] ? { images: [car.images[0]] } : {}) },
+    };
+  }
   if (params.slug?.[0] === "locations") {
     return { ...base, title: "Rush locations: cities where you can rent cars", description: "Every city where you can rent a car from a local host on Rush.", alternates: { canonical: "/locations" } };
   }

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import Tip from "../components/Tip";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { ChevronLeft, ImagePlus, Loader2, Check } from "lucide-react";
 import { getOwnerProfile, createListing, uploadVehicleImage, VehicleInput } from "../lib/api";
@@ -100,13 +101,13 @@ export default function AddListing() {
         {/* Pricing & location */}
         <Section title="Pricing & location">
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Daily rate (USD)" required>
+            <Field label="Daily rate (USD)" required tip="What a renter pays for each full 24 hours. Rush adds its renter service fee on top and keeps its platform fee from your payout; your dashboard shows what you earn.">
               <div className="flex items-center gap-2 field">
                 <span className="text-slate-400">$</span>
                 <input type="number" min={1} step="1" className="w-full bg-transparent outline-none" value={f.pricePerDay} onChange={(e) => set("pricePerDay", e.target.value)} placeholder="65" />
               </div>
             </Field>
-            <Field label="Hourly rate for short trips (USD)">
+            <Field label="Hourly rate for short trips (USD)" tip="Used for trips shorter than a day and for extra hours after full days. Extra hours never cost more than one more day, so renters are never overcharged.">
               <div className="flex items-center gap-2 field">
                 <span className="text-slate-400">$</span>
                 <input type="number" min={1} step="0.5" className="w-full bg-transparent outline-none" value={f.pricePerHour} onChange={(e) => set("pricePerHour", e.target.value)}
@@ -116,7 +117,7 @@ export default function AddListing() {
                 {hourlyTooHigh ? "Can't be more than the daily rate." : "Leave blank to use the daily rate ÷ 8. A trip never costs more per day than the daily rate."}
               </p>
             </Field>
-            <Field label="Pickup location" required><input className="field" value={f.locationAddress} onChange={(e) => set("locationAddress", e.target.value)} placeholder="123 Main St, Austin, TX" /></Field>
+            <Field label="Pickup location" required tip="Where renters collect and return the car. It's shown on your listing, so use a spot that's easy to find and safe to park."><input className="field" value={f.locationAddress} onChange={(e) => set("locationAddress", e.target.value)} placeholder="123 Main St, Austin, TX" /></Field>
           </div>
         </Section>
 
@@ -156,10 +157,10 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-function Field({ label, required, children }: { label: string; required?: boolean; children: React.ReactNode }) {
+function Field({ label, required, tip, children }: { label: string; required?: boolean; tip?: string; children: React.ReactNode }) {
   return (
     <label className="block">
-      <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-400">{label}{required && <span className="text-brand-cyan"> *</span>}</span>
+      <span className="mb-1.5 flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-slate-400">{label}{required && <span className="text-brand-cyan">*</span>}{tip && <Tip>{tip}</Tip>}</span>
       {children}
     </label>
   );

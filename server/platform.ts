@@ -33,6 +33,7 @@ export interface PlatformSettings {
   requireAdminTwoFactor: boolean;
   /** Hours after a trip ends during which the host can file a damage claim. */
   claimWindowHours: number;
+  saleHoldDays: number;
   /** Credit the referrer earns when a friend completes their first trip. */
   referralReferrerCredit: number;
   /** Discount a referred friend gets on their first trip. */
@@ -58,6 +59,7 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
   smtpFrom: "",
   requireAdminTwoFactor: true,
   claimWindowHours: 72,
+  saleHoldDays: 7,
   referralReferrerCredit: 20,
   referralNewUserDiscount: 15,
   identityEnabled: false,
@@ -84,6 +86,7 @@ const RULES: Record<keyof PlatformSettings, Rule> = {
   smtpFrom: { kind: "string", max: 200 },
   requireAdminTwoFactor: { kind: "boolean" },
   claimWindowHours: { kind: "number", min: 1, max: 720 },
+  saleHoldDays: { kind: "number", min: 1, max: 60 },
   referralReferrerCredit: { kind: "number", min: 0, max: 500 },
   referralNewUserDiscount: { kind: "number", min: 0, max: 500 },
   identityEnabled: { kind: "boolean" },

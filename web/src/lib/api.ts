@@ -230,7 +230,7 @@ export interface AdminStats {
 export interface AdminOverview {
   pendingVerifications: number; pendingDocuments: number; expiringDocuments: number;
   hiddenVehicles: number; totalVehicles: number; activeAreas: number; openBookings: number;
-  openClaims: number; emailConfigured: boolean;
+  openClaims: number; newSaleLeads?: number; emailConfigured: boolean;
   recentActivity: AuditEntry[];
 }
 export type AdminRole = "super" | "operations" | "support" | "finance";
@@ -384,7 +384,7 @@ export interface PlatformConfig {
   minBookingHours: number; maxBookingDays: number; requireDocumentsToBook: boolean;
   supportEmail: string; smtpHost: string; smtpPort: number; smtpUser: string; smtpFrom: string;
   smtpPassSet: boolean; smtpPass?: string;
-  requireAdminTwoFactor: boolean; claimWindowHours: number;
+  requireAdminTwoFactor: boolean; claimWindowHours: number; saleHoldDays: number;
   referralReferrerCredit: number; referralNewUserDiscount: number;
   identityEnabled: boolean; stripeSecretKey?: string; stripeWebhookSecret?: string;
   stripeSecretKeySet: boolean; stripeWebhookSecretSet: boolean;
@@ -682,3 +682,77 @@ export const getIdentityStatus = () => http<{ status: string; verifiedAt: string
 export const startIdentityCheck = () => http<{ url: string }>("/identity/session", { method: "POST" });
 export const adminSetIdentity = (userId: string, status: "verified" | "none" | "failed") =>
   http(`/admin/identity/${userId}`, { method: "PATCH", body: JSON.stringify({ status }) });
+
+
+// ── Car sales ──────────────────────────────────────────────────────────────
+export type SaleStatus = "draft" | "available" | "on_hold" | "sold" | "withdrawn";
+export interface SaleCar {
+  id: string; title: string; year: number; make: string; model: string; trim: string | null;
+  vin: string | null; mileage: number | null; bodyType: string | null; fuelType: string | null;
+  transmission: string | null; drivetrain: string | null; exteriorColor: string | null; interiorColor: string | null;
+  titleStatus: "clean" | "rebuilt" | "salvage"; description: string | null; conditionNotes: string | null;
+  features: string[]; images: string[]; location: string | null;
+  askingPrice: string; depositAmount: string; status: SaleStatus; holdUntil: string | null; createdAt: string;
+}
+export const getCarsForSale = () => http<SaleCar[]>('/sales');
+export const getCarForSale = (id: string) => http<SaleCar>(`/sales/${id}`);
+export interface SaleLeadInput {
+  type: "inquiry" | "test_drive"; name: string; email: string; phone?: string; message?: string; preferredDate?: string | null;
+}
+export const sendSaleLead = (id: string, input: SaleLeadInput) =>
+  http<{ id: string }>(`/sales/${id}/leads`, { method: 'POST', body: JSON.stringify(input) });
+export const createSaleDepositOrder = (id: string) =>
+  http<{ orderId: string }>(`/sales/${id}/deposit/order`, { method: 'POST' });
+export const captureSaleDeposit = (id: string, orderId: string) =>
+  http<{ status: string; holdUntil?: string }>(`/sales/${id}/deposit/capture`, { method: 'POST', body: JSON.stringify({ orderId }) });
+export interface MyCarPurchases {
+  requests: { id: string; type: "inquiry" | "test_drive" | "deposit"; status: string; createdAt: string; preferredDate: string | null;
+    car: { id: string; title: string; image: string | null; status: SaleStatus } }[];
+  deposits: { id: string; saleVehicleId: string; amount: string; status: "held" | "applied" | "refunded"; createdAt: string; refundedAt: string | null }[];
+}
+export const getMyCarPurchases = () => http<MyCarPurchases>('/me/car-purchases');
+
+export interface AdminSaleCar extends Omit<SaleCar, "title"> {
+  title: string; auctionHouse: string | null; lotNumber: string | null; purchaseDate: string | null;
+  purchasePrice: string | null; buyerFees: string | null; transportCost: string | null;
+  reconCosts: { label: string; amount: number }[];
+  soldPrice: string | null; soldAt: string | null; buyerName: string | null; buyerEmail: string | null;
+  reconTotal: number; costBasis: number; profit: number; daysInStock: number | null;
+  leads?: number; openLeads?: number; heldDeposit?: SaleDepositRow | null;
+}
+export interface SaleDepositRow { id: string; saleVehicleId: string; leadId: string | null; userId: string | null; amount: string; status: string; createdAt: string; refundedAt: string | null }
+export interface SaleLeadRow {
+  id: string; saleVehicleId: string; userId: string | null; type: "inquiry" | "test_drive" | "deposit";
+  name: string; email: string; phone: string | null; message: string | null; preferredDate: string | null;
+  status: "new" | "contacted" | "scheduled" | "won" | "lost"; notes: string | null; createdAt: string;
+  car?: { id: string; title: string; status: SaleStatus };
+}
+export interface AdminSalesData {
+  cars: (AdminSaleCar & { leads: number; openLeads: number; heldDeposit: SaleDepositRow | null })[];
+  summary: { inStock: number; inventoryCost: number; listedValue: number; soldCount: number; soldRevenue: number;
+    soldProfit: number; avgDaysToSell: number | null; openLeads: number };
+}
+export type AdminSaleInput = Partial<{
+  year: number; make: string; model: string; trim: string | null; vin: string | null; mileage: number | null;
+  bodyType: string | null; fuelType: string | null; transmission: string | null; drivetrain: string | null;
+  exteriorColor: string | null; interiorColor: string | null; titleStatus: "clean" | "rebuilt" | "salvage";
+  description: string | null; conditionNotes: string | null; features: string[]; images: string[]; location: string | null;
+  askingPrice: number | string; depositAmount: number | string; status: SaleStatus;
+  auctionHouse: string | null; lotNumber: string | null; purchaseDate: string | null;
+  purchasePrice: number | string | null; buyerFees: number | string | null; transportCost: number | string | null;
+  reconCosts: { label: string; amount: number }[];
+}>;
+export const adminGetSales = () => http<AdminSalesData>('/admin/sales');
+export const adminGetSale = (id: string) =>
+  http<AdminSaleCar & { leads: SaleLeadRow[]; deposits: SaleDepositRow[] }>(`/admin/sales/${id}`);
+export const adminCreateSale = (data: AdminSaleInput) => http<AdminSaleCar>('/admin/sales', { method: 'POST', body: JSON.stringify(data) });
+export const adminUpdateSale = (id: string, data: AdminSaleInput) =>
+  http<AdminSaleCar>(`/admin/sales/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
+export const adminDeleteSale = (id: string) => http<{ success: boolean }>(`/admin/sales/${id}`, { method: 'DELETE' });
+export const adminMarkSold = (id: string, data: { soldPrice: number | string; buyerName: string; buyerEmail?: string; soldAt?: string | null }) =>
+  http<AdminSaleCar>(`/admin/sales/${id}/sold`, { method: 'POST', body: JSON.stringify(data) });
+export const adminRefundSaleDeposit = (depositId: string, relist = true) =>
+  http<{ success: boolean }>(`/admin/sales/deposits/${depositId}/refund`, { method: 'POST', body: JSON.stringify({ relist }) });
+export const adminGetSaleLeads = () => http<SaleLeadRow[]>('/admin/sales/leads');
+export const adminUpdateSaleLead = (id: string, data: { status?: SaleLeadRow["status"]; notes?: string | null }) =>
+  http<SaleLeadRow>(`/admin/sales/leads/${id}`, { method: 'PATCH', body: JSON.stringify(data) });

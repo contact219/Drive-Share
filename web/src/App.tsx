@@ -43,6 +43,9 @@ import AdminSecurity from "./views/admin/Security";
 import Handover from "./views/Handover";
 import Claim from "./views/Claim";
 import City, { Locations } from "./views/City";
+import CarsForSale, { CarForSale } from "./views/CarsForSale";
+import AdminSales from "./views/admin/Sales";
+import Help from "./views/Help";
 
 function ScrollTop() {
   const { pathname } = useLocation();
@@ -84,6 +87,8 @@ export default function App() {
           <Route path="reports" element={<AdminReports />} />
           <Route path="promo-codes" element={<AdminPromoCodes />} />
           <Route path="security" element={<AdminSecurity />} />
+          <Route path="sales" element={<AdminSales />} />
+          <Route path="help" element={<Help adminView />} />
         </Route>
 
         {/* Public + auth routes */}
@@ -95,6 +100,8 @@ export default function App() {
               <Route path="/cars/in/:slug" element={<City />} />
               <Route path="/locations" element={<Locations />} />
               <Route path="/cars/:id" element={<VehicleDetail />} />
+              <Route path="/cars-for-sale" element={<CarsForSale />} />
+              <Route path="/cars-for-sale/:id" element={<CarForSale />} />
               <Route path="/checkout/:vehicleId" element={<RequireAuth><Checkout /></RequireAuth>} />
               <Route path="/host" element={<Host />} />
               <Route path="/host/dashboard" element={<RequireAuth><HostDashboard /></RequireAuth>} />
@@ -109,6 +116,7 @@ export default function App() {
               <Route path="/profile" element={<RequireAuth><Profile /></RequireAuth>} />
               <Route path="/login" element={<Login />} />
               <Route path="/support" element={<Support />} />
+              <Route path="/help" element={<Help />} />
               <Route path="/notifications" element={<Notifications />} />
               <Route path="/forgot-password" element={<ForgotPassword />} />
               <Route path="/reset-password" element={<ResetPassword />} />

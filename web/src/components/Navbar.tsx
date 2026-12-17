@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
-import { Menu, X, Heart, MessageSquare, LogOut, Car, Route, LayoutDashboard, User, Info, Home, Bell, Download } from "lucide-react";
+import { Menu, X, Heart, MessageSquare, LogOut, Car, Route, LayoutDashboard, User, Info, Home, Bell, Download, BadgeDollarSign, LifeBuoy } from "lucide-react";
 import { useInstallAction } from "./InstallApp";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../lib/auth";
@@ -22,13 +22,13 @@ function AvatarChip({ name, avatarIndex, avatarUrl, size = "sm" }: { name: strin
   const dim = size === "md" ? "h-11 w-11 text-base" : "h-9 w-9 text-sm";
   if (avatarUrl) {
     return (
-      <Link to="/profile" className={"block rounded-full overflow-hidden ring-2 ring-transparent hover:ring-brand-cyan/50 transition shrink-0 " + dim}>
+      <Link to="/profile" data-tour="nav-profile" className={"block rounded-full overflow-hidden ring-2 ring-transparent hover:ring-brand-cyan/50 transition shrink-0 " + dim}>
         <img src={avatarUrl} alt={name} className="h-full w-full object-cover" />
       </Link>
     );
   }
   return (
-    <Link to="/profile" className={"flex items-center justify-center rounded-full font-black transition hover:ring-2 hover:ring-brand-cyan/50 shrink-0 " + dim + " " + color}>
+    <Link to="/profile" data-tour="nav-profile" className={"flex items-center justify-center rounded-full font-black transition hover:ring-2 hover:ring-brand-cyan/50 shrink-0 " + dim + " " + color}>
       {(name || "?")[0].toUpperCase()}
     </Link>
   );
@@ -39,7 +39,7 @@ function NavBell() {
   const { data } = useQuery({ queryKey: ["notif-count"], queryFn: getUnreadNotificationCount, enabled: signedIn, refetchInterval: 30_000 });
   const count = data?.count ?? 0;
   return (
-    <Link to="/notifications" title="Notifications" className="relative flex h-9 w-9 items-center justify-center rounded-full text-slate-400 hover:bg-white/10 hover:text-white">
+    <Link to="/notifications" title="Notifications" data-tour="nav-bell" className="relative flex h-9 w-9 items-center justify-center rounded-full text-slate-400 hover:bg-white/10 hover:text-white">
       <Bell className="h-4 w-4" />
       {count > 0 && (
         <span className="absolute -right-0.5 -top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-brand-cyan text-[9px] font-black text-black">
@@ -64,9 +64,10 @@ export default function Navbar() {
   }, [open]);
 
   const navLinks = [
-    { to: "/cars", label: "Browse Cars", icon: Car },
-    { to: "/#how", label: "How It Works", icon: Info },
-    { to: "/host", label: "Become a Host", icon: Home },
+    { to: "/cars", label: "Browse Cars", icon: Car, tour: "nav-browse" },
+    { to: "/cars-for-sale", label: "Buy a Car", icon: BadgeDollarSign, tour: "nav-buy" },
+    { to: "/#how", label: "How It Works", icon: Info, tour: undefined },
+    { to: "/host", label: "Become a Host", icon: Home, tour: undefined },
   ];
 
   const authLinks = signedIn ? [
@@ -76,6 +77,7 @@ export default function Navbar() {
     { to: "/notifications", label: "Notifications", icon: Bell },
     { to: "/host/dashboard", label: "Host Dashboard", icon: LayoutDashboard },
     { to: "/profile", label: "Profile", icon: User },
+    { to: "/help", label: "Help & guides", icon: LifeBuoy },
   ] : [];
 
   return (
@@ -86,14 +88,14 @@ export default function Navbar() {
 
           <div className="hidden items-center gap-7 md:flex">
             {navLinks.map((l) => (
-              <Link key={l.to} to={l.to} className="text-sm text-slate-300 transition hover:text-white">{l.label}</Link>
+              <Link key={l.to} to={l.to} data-tour={l.tour} className="text-sm text-slate-300 transition hover:text-white">{l.label}</Link>
             ))}
           </div>
 
           <div className="hidden items-center gap-3 md:flex">
             {signedIn ? (
               <>
-                <Link to="/trips" className="text-sm font-semibold text-slate-200 hover:text-white">Trips</Link>
+                <Link to="/trips" data-tour="nav-trips" className="text-sm font-semibold text-slate-200 hover:text-white">Trips</Link>
                 <Link to="/host/dashboard" className="text-sm font-semibold text-slate-200 hover:text-white">Host</Link>
                 <Link to="/favorites" title="Saved cars" className="flex h-9 w-9 items-center justify-center rounded-full text-slate-400 hover:bg-white/10 hover:text-white"><Heart className="h-4 w-4" /></Link>
                 <Link to="/messages" title="Messages" className="flex h-9 w-9 items-center justify-center rounded-full text-slate-400 hover:bg-white/10 hover:text-white"><MessageSquare className="h-4 w-4" /></Link>

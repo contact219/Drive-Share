@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import Tip from "../../components/Tip";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DollarSign, CalendarClock, LifeBuoy, Mail, Send, Save, Undo2, ShieldCheck, Gift, ScanFace } from "lucide-react";
 import { adminGetConfig, adminSaveConfig, adminSendTestEmail, PlatformConfig } from "../../lib/api";
@@ -73,9 +74,9 @@ export default function AdminConfigPage() {
       <div className="mt-6 space-y-5">
         <Section icon={DollarSign} title="Pricing & fees" description="Used for every new quote and checkout.">
           <div className="grid gap-4 sm:grid-cols-3">
-            <Field label="Renter service fee (%)" hint="Added on top of the rental price"><input {...num("renterServiceFeePercent")} min={0} max={50} step="0.5" /></Field>
-            <Field label="Host platform fee (%)" hint="Kept from the host's payout"><input {...num("hostPlatformFeePercent")} min={0} max={50} step="0.5" /></Field>
-            <Field label="Protection plan ($/day)" hint="When the renter adds protection"><input {...num("insuranceRatePerDay")} min={0} step="1" /></Field>
+            <Field label={<>Renter service fee (%) <Tip>Charged to the renter on top of the car's price, shown as a separate line at checkout. Applies to new bookings only.</Tip></>} hint="Added on top of the rental price"><input {...num("renterServiceFeePercent")} min={0} max={50} step="0.5" /></Field>
+            <Field label={<>Host platform fee (%) <Tip>Rush's cut of the rental price, taken before the host is paid. Example: at 15%, a $100 trip pays the host $85.</Tip></>} hint="Kept from the host's payout"><input {...num("hostPlatformFeePercent")} min={0} max={50} step="0.5" /></Field>
+            <Field label={<>Protection plan ($/day) <Tip>The daily price of the insurance option renters can tick at checkout. Charged per started day of the trip.</Tip></>} hint="When the renter adds protection"><input {...num("insuranceRatePerDay")} min={0} step="1" /></Field>
           </div>
           <div className="mt-4 rounded-xl bg-white/[0.03] p-4 text-sm text-slate-300">
             <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Example: 2 days at $60/day with protection</div>
@@ -105,15 +106,18 @@ export default function AdminConfigPage() {
             </div>
             <Toggle checked={form.requireAdminTwoFactor} onChange={(v) => set("requireAdminTwoFactor", v)} label="Require two-step login for admins" />
           </div>
-          <Field label="Damage claim window (hours after return)" className="mt-4 max-w-xs" hint="Hosts can file claims until this long after check-out">
+          <Field label={<>Damage claim window (hours after return) <Tip>After this, hosts can no longer file a damage claim for a trip. Too short and hosts miss damage; too long and renters wait for closure. 24–72 hours is typical.</Tip></>} className="mt-4 max-w-xs" hint="Hosts can file claims until this long after check-out">
             <input {...num("claimWindowHours")} min={1} max={720} />
+          </Field>
+          <Field label={<>Car sale hold (days) <Tip>When a buyer pays a deposit on a car in Car sales, it's marked On hold for this many days. When the hold ends the car goes back on sale and admins are told, so they can refund or keep the deposit.</Tip></>} className="mt-4 max-w-xs" hint="How long a buyer's deposit keeps a car off the market">
+            <input {...num("saleHoldDays")} min={1} max={60} />
           </Field>
         </Section>
 
         <Section icon={Gift} title="Referrals" description="Customers share an invite link from their profile.">
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="New customer discount ($)" hint="Off their first trip"><input {...num("referralNewUserDiscount")} min={0} max={500} step="1" /></Field>
-            <Field label="Reward for the referrer ($)" hint="Added as credit after the friend's first completed trip"><input {...num("referralReferrerCredit")} min={0} max={500} step="1" /></Field>
+            <Field label={<>Reward for the referrer ($) <Tip>Account credit, not cash. It's used automatically on the referrer's next booking.</Tip></>} hint="Added as credit after the friend's first completed trip"><input {...num("referralReferrerCredit")} min={0} max={500} step="1" /></Field>
           </div>
           <p className="mt-3 text-xs text-slate-500">Rush pays for referral discounts and credit; host payouts aren't reduced.</p>
         </Section>

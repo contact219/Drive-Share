@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Users, Car, Route, DollarSign, ShieldCheck, FileText, AlertTriangle, MapPin, ArrowRight, CheckCircle } from "lucide-react";
+import { Users, Car, Route, DollarSign, ShieldCheck, FileText, AlertTriangle, MapPin, ArrowRight, CheckCircle, BadgeDollarSign } from "lucide-react";
 import { adminGetStats, adminGetOverview, adminGetTrips } from "../../lib/api";
 import { money } from "../../lib/format";
 import { PageHeader, Card, StatusPill, timeAgo, fmtDate, Spinner } from "../../components/admin/ui";
@@ -18,6 +18,7 @@ export default function Dashboard() {
     { to: "/admin/documents", icon: AlertTriangle, n: overview.expiringDocuments, label: overview.expiringDocuments === 1 ? "document expired or expiring within 30 days" : "documents expired or expiring within 30 days", tone: "red" },
     { to: "/admin/service-areas", icon: MapPin, n: overview.activeAreas === 0 ? 1 : 0, label: "no active service areas — add your markets", tone: "amber" },
     { to: "/admin/claims", icon: AlertTriangle, n: overview.openClaims ?? 0, label: overview.openClaims === 1 ? "damage claim to review" : "damage claims to review", tone: "amber" },
+    { to: "/admin/sales?tab=leads", icon: BadgeDollarSign, n: overview.newSaleLeads ?? 0, label: overview.newSaleLeads === 1 ? "new car buyer to contact" : "new car buyers to contact", tone: "amber" },
     { to: "/admin/config", icon: AlertTriangle, n: overview.emailConfigured === false ? 1 : 0, label: "Email isn't set up: customers aren't getting booking emails or password resets", tone: "red" },
   ].filter((t) => t.n > 0) : [];
 
@@ -32,6 +33,7 @@ export default function Dashboard() {
         <StatCard icon={DollarSign} label="Gross bookings" value={stats ? money(stats.totalRevenue) : "—"} sub={`${stats?.completedTrips ?? 0} completed`} color="purple" to="/admin/payments" />
       </div>
 
+      <div data-tour="admin-tasks">
       <h2 className="mb-3 mt-8 text-sm font-bold uppercase tracking-wide text-slate-400">Needs attention</h2>
       {isLoading ? <Spinner className="py-6" /> : tasks.length === 0 ? (
         <Card className="flex items-center gap-3 p-4 text-sm text-slate-300"><CheckCircle className="h-5 w-5 text-emerald-400" />Nothing waiting on you. Reviews and documents are up to date.</Card>
@@ -46,6 +48,7 @@ export default function Dashboard() {
           ))}
         </div>
       )}
+      </div>
 
       <div className="mt-8 grid gap-6 xl:grid-cols-[1fr_380px]">
         <div>

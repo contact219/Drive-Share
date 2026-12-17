@@ -1,4 +1,5 @@
 import { useState } from "react";
+import GuideTour from "../components/GuideTour";
 import { Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, Car, DollarSign, TrendingUp, Loader2, Play, Pause, Trash2, Clock, BadgeCheck, XCircle, CalendarDays, User } from "lucide-react";
@@ -76,15 +77,16 @@ function Dashboard({ profileId, earnings, responseRate }: { profileId: string; e
 
   return (
     <div className="container-rush py-10">
+      <GuideTour role="host" ready={!isLoading} />
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className="text-sm font-bold uppercase tracking-widest text-brand-cyan">Host dashboard</div>
           <h1 className="mt-1 text-3xl font-extrabold tracking-tight">Your cars</h1>
         </div>
-        <Link to="/host/new" className="btn-primary px-5 py-2.5 text-sm"><Plus className="h-4 w-4" /> Add a car</Link>
+        <Link to="/host/new" data-tour="host-add" className="btn-primary px-5 py-2.5 text-sm"><Plus className="h-4 w-4" /> Add a car</Link>
       </div>
 
-      <div className="mt-7 grid grid-cols-3 gap-3 sm:gap-4">
+      <div className="mt-7 grid grid-cols-3 gap-3 sm:gap-4" data-tour="host-stats">
         <Stat icon={Car} label="Listings" value={String(listings.length)} sub={`${active} live`} />
         <Stat icon={DollarSign} label="Total earnings" value={money(earnings || 0)} sub="paid out" />
         <Stat icon={TrendingUp} label="Response rate" value={`${Math.round(Number(responseRate || 100))}%`} sub="last 30 days" />
@@ -103,7 +105,7 @@ function Dashboard({ profileId, earnings, responseRate }: { profileId: string; e
             <Link to="/host/new" className="btn-primary mt-5 px-5 py-2.5 text-sm"><Plus className="h-4 w-4" /> Add a car</Link>
           </div>
         ) : (
-          <div className="grid gap-5 md:grid-cols-2">
+          <div className="grid gap-5 md:grid-cols-2" data-tour="host-listings">
             {listings.map((l) => (
               <ListingRow key={l.id} l={l}
                 busy={statusMut.isPending || delMut.isPending}
@@ -118,7 +120,7 @@ function Dashboard({ profileId, earnings, responseRate }: { profileId: string; e
 
       <div className="mt-12">
         <div className="flex items-center justify-between gap-4 mb-4">
-          <h2 className="text-lg font-bold text-slate-200">Incoming bookings <span className="text-sm font-normal text-slate-500">({bookings.length})</span></h2>
+          <h2 data-tour="host-bookings" className="text-lg font-bold text-slate-200">Incoming bookings <span className="text-sm font-normal text-slate-500">({bookings.length})</span></h2>
           <Link to="/host/bookings" className="flex items-center gap-1.5 text-sm font-semibold text-brand-cyan hover:opacity-80 transition">
             {bookings.filter(b => b.status === "pending").length > 0 && (
               <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-black text-black">{bookings.filter(b => b.status === "pending").length} new</span>

@@ -1,9 +1,10 @@
 import { useState, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Check, User, Upload, Trash2, ExternalLink, FileText, ShieldCheck, Camera } from "lucide-react";
+import { Loader2, Check, User, Upload, Trash2, ExternalLink, FileText, ShieldCheck, Camera, LifeBuoy, ChevronRight } from "lucide-react";
+import { Link } from "react-router-dom";
 import { updateProfile, getUserDocuments, uploadUserDocument, deleteUserDocument, uploadAvatar, openDocumentFile, UserOwnDocument } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { IdentityCard, ReferralCard, NotificationsCard } from "../components/ProfileExtras";
+import { IdentityCard, ReferralCard, NotificationsCard, CarPurchasesCard } from "../components/ProfileExtras";
 
 const AVATAR_COLORS = [
   { bg: "bg-brand-cyan/20", text: "text-brand-cyan", ring: "ring-brand-cyan" },
@@ -262,8 +263,17 @@ export default function Profile() {
         </div>
         <IdentityCard />
         {user && <DocSection userId={user.id} />}
+        <CarPurchasesCard />
         <ReferralCard />
         <NotificationsCard />
+        <Link to="/help" className="mt-6 flex items-center gap-3 panel p-5 transition hover:border-brand-cyan/40">
+          <LifeBuoy className="h-5 w-5 shrink-0 text-brand-cyan" />
+          <div className="flex-1">
+            <div className="font-semibold">Help & guides</div>
+            <p className="mt-0.5 text-sm text-slate-400">How renting, hosting and buying work, and a replay of the getting-started tour.</p>
+          </div>
+          <ChevronRight className="h-4 w-4 text-slate-500" />
+        </Link>
         <div className="mt-6 rounded-xl border border-white/10 bg-white/[0.02] p-5">
           <div className="flex items-center gap-2 text-sm text-slate-400">
             <User className="h-4 w-4" />

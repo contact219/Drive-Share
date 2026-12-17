@@ -1,6 +1,6 @@
 /**
  * Background jobs, run inside the API process (it's a single instance under pm2).
- *  - every 5 minutes: expire unpaid bookings, send pickup reminders
+ *  - every 5 minutes: expire unpaid bookings, send pickup reminders, end expired car-sale holds
  *  - every hour: document expiry reminders (30 and 7 days), and when a host's
  *    registration/insurance/ownership papers expire, pause their listings
  */
@@ -11,6 +11,7 @@ import { expireUnpaidTrips, getVehicleHost } from "./trips";
 import { notify, notifyAdmins } from "./notify";
 import { audit } from "./platform";
 import { DOCUMENT_TYPES } from "./admin";
+import { releaseExpiredHolds } from "./sales";
 
 const DAY = 86_400_000;
 const HOST_DOCS = ["vehicle_registration", "insurance_card", "proof_of_ownership"];
@@ -92,7 +93,7 @@ export function startJobs() {
   if (started || process.env.DISABLE_JOBS === "true") return;
   started = true;
   const safe = (name: string, fn: () => Promise<unknown>) => () => fn().catch((e) => console.error(`Job ${name} failed:`, e));
-  const quick = safe("quick", async () => { await expireUnpaidTrips(); await pickupReminders(); });
+  const quick = safe("quick", async () => { await expireUnpaidTrips(); await pickupReminders(); await releaseExpiredHolds(); });
   const hourly = safe("documents", documentExpiry);
   setTimeout(quick, 15_000);
   setTimeout(hourly, 60_000);

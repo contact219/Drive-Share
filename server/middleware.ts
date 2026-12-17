@@ -53,7 +53,7 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
 export type AdminRole = "super" | "operations" | "support" | "finance";
 export const ADMIN_ROLES: Record<AdminRole, { label: string; description: string }> = {
   super: { label: "Super admin", description: "Everything, including settings, admin accounts and the audit log" },
-  operations: { label: "Operations", description: "Vehicles, listing reviews, documents, service areas, trips and claims" },
+  operations: { label: "Operations", description: "Vehicles, listing reviews, documents, service areas, trips, claims and car sales" },
   support: { label: "Support", description: "Users, trips, support messages and damage claims" },
   finance: { label: "Finance", description: "Payments, refunds, payouts, reports, promo codes and credits" },
 };
@@ -70,6 +70,10 @@ const RULES: { re: RegExp; read: Perm[]; write: Perm[] }[] = [
   { re: /^\/api\/admin\/claims(\/|$)/, read: ANY_READ, write: ["operations", "support"] },
   { re: /^\/api\/admin\/support(\/|$)/, read: ["support", "operations"], write: ["support", "operations"] },
   { re: /^\/api\/admin\/(payments|payouts|reports|promo-codes)(\/|$)/, read: ["finance"], write: ["finance"] },
+  // Car sales: operations runs inventory and leads; support sees leads; finance sees the numbers.
+  { re: /^\/api\/admin\/sales\/deposits(\/|$)/, read: ["operations", "finance"], write: ["operations", "finance"] },
+  { re: /^\/api\/admin\/sales\/leads(\/|$)/, read: ANY_READ, write: ["operations", "support"] },
+  { re: /^\/api\/admin\/sales(\/|$)/, read: ANY_READ, write: ["operations"] },
 ];
 
 export function adminCan(role: AdminRole | undefined | null, path: string, method: string): boolean {

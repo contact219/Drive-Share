@@ -168,7 +168,8 @@ export function registerAdminRoutes(app: Express) {
             (SELECT count(*) FROM vehicles)::int AS "totalVehicles",
             (SELECT count(*) FROM service_areas WHERE is_active = true)::int AS "activeAreas",
             (SELECT count(*) FROM trips WHERE status IN ('pending','upcoming'))::int AS "openBookings",
-            (SELECT count(*) FROM damage_claims WHERE status IN ('open','under_review'))::int AS "openClaims"
+            (SELECT count(*) FROM damage_claims WHERE status IN ('open','under_review'))::int AS "openClaims",
+            (SELECT count(*) FROM sale_leads WHERE status = 'new')::int AS "newSaleLeads"
         `).then((r: any) => r.rows),
         db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(8),
       ]);

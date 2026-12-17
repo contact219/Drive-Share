@@ -25,6 +25,8 @@ export default function Footer() {
               <li key={c.slug}><Link to={`/cars/in/${c.slug}`} className="hover:text-white">Cars in {c.city}</Link></li>
             ))}
             <li><Link to="/locations" className="hover:text-white">All locations</Link></li>
+            <li><Link to="/cars-for-sale" className="hover:text-white">Cars for sale</Link></li>
+            <li><Link to="/help" className="hover:text-white">Help & guides</Link></li>
           </ul>
         </div>
         <div>

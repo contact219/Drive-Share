@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Car, Truck, Gauge, Bus, Zap, ShieldCheck, Clock, KeyRound, ArrowRight, UserCheck, Lock } from "lucide-react";
 import { fetchVehicles } from "../lib/api";
 import SearchBar from "../components/SearchBar";
+import GuideTour from "../components/GuideTour";
 import VehicleCard from "../components/VehicleCard";
 
 const CATEGORIES = [
@@ -37,6 +38,7 @@ export default function Home() {
 
   return (
     <div>
+      <GuideTour role="renter" />
       {/* Hero */}
       <section className="relative overflow-hidden">
         <div className="pointer-events-none absolute inset-0">
@@ -53,7 +55,7 @@ export default function Home() {
               Rent cars by the hour or day from real hosts nearby. Skip the rental counter — book in
               seconds, unlock with your phone, and go. Every trip insured.
             </p>
-            <div className="mt-8 max-w-xl"><SearchBar /></div>
+            <div className="mt-8 max-w-xl" data-tour="home-search"><SearchBar /></div>
             <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-400">
               <span className="flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-brand-cyan" /> Insured trips</span>
               <span className="flex items-center gap-2"><Clock className="h-4 w-4 text-brand-cyan" /> Instant booking</span>

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Gift, Copy, Check, Share2, Wallet, ScanFace, BadgeCheck, Loader2, AlertCircle } from "lucide-react";
-import { getMyReferral, getIdentityStatus, startIdentityCheck } from "../lib/api";
+import { Gift, Copy, Check, Share2, Wallet, ScanFace, BadgeCheck, Loader2, AlertCircle, BadgeDollarSign } from "lucide-react";
+import { getMyReferral, getIdentityStatus, startIdentityCheck, getMyCarPurchases } from "../lib/api";
 import { money } from "../lib/format";
 import PushToggle from "./PushToggle";
 
@@ -96,4 +96,40 @@ export function ReferralCard() {
 
 export function NotificationsCard() {
   return <div className="mt-6"><PushToggle /></div>;
+}
+
+/** Questions, test drives and deposits on cars Rush is selling. Hidden until the user has one. */
+export function CarPurchasesCard() {
+  const { data } = useQuery({ queryKey: ["my-car-purchases"], queryFn: getMyCarPurchases });
+  useEffect(() => {
+    if (data && window.location.hash === "#purchases") document.getElementById("purchases")?.scrollIntoView({ behavior: "smooth" });
+  }, [data]);
+  if (!data || data.requests.length === 0) return null;
+  const TYPE: Record<string, string> = { inquiry: "Question", test_drive: "Test drive", deposit: "Deposit" };
+  const STATUS: Record<string, string> = { new: "Sent", contacted: "We've been in touch", scheduled: "Scheduled", won: "Purchased", lost: "Closed" };
+  return (
+    <div id="purchases" className="mt-6 panel scroll-mt-24 p-5">
+      <div className="flex items-center gap-2 font-semibold"><BadgeDollarSign className="h-5 w-5 text-brand-cyan" /> My car purchases</div>
+      <ul className="mt-4 space-y-3">
+        {data.requests.map((r) => {
+          const dep = r.type === "deposit" ? data.deposits.find((d) => d.saleVehicleId === r.car.id) : undefined;
+          return (
+            <li key={r.id}>
+              <Link to={`/cars-for-sale/${r.car.id}`} className="flex items-center gap-3 rounded-xl p-2 hover:bg-white/5">
+                {r.car.image ? <img src={r.car.image} alt="" className="h-12 w-16 rounded-lg object-cover" /> : <div className="h-12 w-16 rounded-lg bg-white/5" />}
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-semibold">{r.car.title}</div>
+                  <div className="text-xs text-slate-400">
+                    {TYPE[r.type]} · {new Date(r.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                    {dep && ` · ${money(dep.amount)} ${dep.status === "held" ? "deposit holding the car" : dep.status === "applied" ? "deposit applied to the price" : "deposit refunded"}`}
+                  </div>
+                </div>
+                <span className="shrink-0 rounded-full bg-white/5 px-2.5 py-1 text-xs text-slate-300">{r.car.status === "sold" && r.status !== "won" ? "Car sold" : STATUS[r.status] ?? r.status}</span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
 }

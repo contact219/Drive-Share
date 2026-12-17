@@ -1,4 +1,5 @@
 import { useState } from "react";
+import Tip from "../../components/Tip";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, ShieldCheck, Trash2, KeyRound, Wallet, BadgeCheck, ShieldOff, Users as UsersIcon } from "lucide-react";
 import {
@@ -129,7 +130,7 @@ function CreateUser({ onClose, onCreated }: { onClose: () => void; onCreated: ()
         <Field label="Temporary password" hint="At least 8 characters"><input className={inputClass} type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.isAdmin} onChange={(e) => setForm({ ...form, isAdmin: e.target.checked })} className="accent-cyan-400" /> Admin console access</label>
         {form.isAdmin && (
-          <Field label="Admin role">
+          <Field label={<>Admin role <Tip>Operations: cars, reviews, trips, claims, car sales. Support: users, messages, claims, buyer leads. Finance: payments, payouts, reports. Super: everything, including settings and other admins. Give people the smallest role that covers their job.</Tip></>}>
             <select className={inputClass} value={form.adminRole} onChange={(e) => setForm({ ...form, adminRole: e.target.value as AdminRole })}>
               {ROLE_ORDER.map((r) => <option key={r} value={r}>{r[0].toUpperCase() + r.slice(1)}</option>)}
             </select>

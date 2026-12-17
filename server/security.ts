@@ -163,7 +163,7 @@ export function registerSecurityRoutes(app: Express) {
     const [u] = await db.select().from(users).where(eq(users.id, req.user!.id));
     const role = (u?.adminRole as AdminRole) || "super";
     const areas = ["users", "vehicles", "trips", "verifications", "user-documents", "support", "claims",
-      "payments", "reports", "promo-codes", "service-areas", "config", "audit-log"];
+      "payments", "reports", "promo-codes", "service-areas", "config", "audit-log", "sales"];
     res.json({
       id: u.id, email: u.email, name: u.name, role, roleLabel: ADMIN_ROLES[role].label,
       totpEnabled: !!u.totpEnabled,

@@ -112,6 +112,61 @@ export async function runMigrations(): Promise<void> {
       created_at timestamp DEFAULT now()
     )`);
 
+  // ── Car sales ────────────────────────────────────────────────────────────
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS sale_vehicles (
+      id varchar PRIMARY KEY DEFAULT gen_random_uuid(),
+      year integer NOT NULL,
+      make text NOT NULL,
+      model text NOT NULL,
+      trim text, vin text, mileage integer, body_type text, fuel_type text, transmission text, drivetrain text,
+      exterior_color text, interior_color text,
+      title_status text NOT NULL DEFAULT 'clean',
+      description text, condition_notes text,
+      features jsonb DEFAULT '[]'::jsonb,
+      images jsonb DEFAULT '[]'::jsonb,
+      location text,
+      asking_price numeric(10,2) NOT NULL,
+      deposit_amount numeric(10,2) NOT NULL DEFAULT 500,
+      status text NOT NULL DEFAULT 'draft',
+      hold_until timestamp,
+      auction_house text, lot_number text, purchase_date timestamp,
+      purchase_price numeric(10,2), buyer_fees numeric(10,2), transport_cost numeric(10,2),
+      recon_costs jsonb DEFAULT '[]'::jsonb,
+      sold_price numeric(10,2), sold_at timestamp, buyer_name text, buyer_email text,
+      created_by varchar,
+      created_at timestamp DEFAULT now(),
+      updated_at timestamp DEFAULT now()
+    )`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS sale_leads (
+      id varchar PRIMARY KEY DEFAULT gen_random_uuid(),
+      sale_vehicle_id varchar NOT NULL REFERENCES sale_vehicles(id) ON DELETE CASCADE,
+      user_id varchar REFERENCES users(id) ON DELETE SET NULL,
+      type text NOT NULL,
+      name text NOT NULL, email text NOT NULL, phone text, message text,
+      preferred_date timestamp,
+      status text NOT NULL DEFAULT 'new',
+      notes text,
+      created_at timestamp DEFAULT now(),
+      updated_at timestamp DEFAULT now()
+    )`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS sale_deposits (
+      id varchar PRIMARY KEY DEFAULT gen_random_uuid(),
+      sale_vehicle_id varchar NOT NULL REFERENCES sale_vehicles(id),
+      lead_id varchar REFERENCES sale_leads(id) ON DELETE SET NULL,
+      user_id varchar REFERENCES users(id) ON DELETE SET NULL,
+      amount numeric(10,2) NOT NULL,
+      paypal_order_id text, paypal_capture_id text,
+      status text NOT NULL DEFAULT 'pending',
+      refunded_at timestamp,
+      created_at timestamp DEFAULT now(),
+      updated_at timestamp DEFAULT now()
+    )`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS sale_vehicles_status_idx ON sale_vehicles (status)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS sale_leads_vehicle_idx ON sale_leads (sale_vehicle_id)`);
+
   // ── Data migrations ──────────────────────────────────────────────────────
   // Existing admins keep full access.
   await db.execute(sql`UPDATE users SET admin_role = 'super' WHERE is_admin = true AND admin_role IS NULL`);

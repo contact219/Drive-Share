@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
+import Tip from "../components/Tip";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Star, Users, Fuel, Cog, Calendar, MapPin, ShieldCheck, Check, ChevronLeft, BadgeCheck, Tag, Wallet, X } from "lucide-react";
 import { fetchVehicle, fetchReviews, quoteTrip, rates } from "../lib/api";
@@ -150,6 +151,7 @@ export default function VehicleDetail() {
               <label className="flex items-center gap-2.5 rounded-xl bg-white/5 px-4 py-3 text-sm">
                 <input type="checkbox" checked={insurance} onChange={(e) => setInsurance(e.target.checked)} className="h-4 w-4 accent-cyan-400" />
                 <span className="text-slate-200">Add insurance protection</span>
+                <Tip>Covers damage to the car during your trip, so you aren't personally on the hook for repairs. Without it, you're responsible for any damage the host can show with pickup and return photos.</Tip>
               </label>
               {promo ? (
                 <div className="flex items-center justify-between rounded-xl border border-brand-cyan/30 bg-brand-cyan/10 px-4 py-2.5 text-sm">

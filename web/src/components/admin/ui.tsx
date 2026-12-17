@@ -66,6 +66,8 @@ const STATUS_TONE: Record<string, Tone> = {
   rejected: "red", cancelled: "red", expired: "red", refunded: "violet",
   paused: "slate", hidden: "slate", inactive: "slate",
   awaiting_payment: "amber", declined: "red", open: "amber", under_review: "cyan", denied: "red", paid: "green", closed: "slate", failed: "red",
+  draft: "slate", available: "green", on_hold: "amber", sold: "violet", withdrawn: "slate", held: "amber", applied: "green",
+  new: "cyan", contacted: "cyan", scheduled: "amber", won: "green", lost: "slate",
 };
 
 export function Pill({ tone = "slate", children, icon: Icon }: { tone?: Tone; children: React.ReactNode; icon?: React.ComponentType<{ className?: string }> }) {
@@ -99,10 +101,10 @@ export function SearchInput({ value, onChange, placeholder = "Search…", classN
   );
 }
 
-export function Field({ label, hint, error, children, className = "" }: { label: string; hint?: string; error?: string; children: React.ReactNode; className?: string }) {
+export function Field({ label, hint, error, children, className = "" }: { label: React.ReactNode; hint?: string; error?: string; children: React.ReactNode; className?: string }) {
   return (
     <label className={`block ${className}`}>
-      <span className="mb-1.5 block text-xs font-semibold text-slate-300">{label}</span>
+      <span className="mb-1.5 flex items-center gap-1 text-xs font-semibold text-slate-300">{label}</span>
       {children}
       {hint && !error && <span className="mt-1 block text-xs text-slate-500">{hint}</span>}
       {error && <span className="mt-1 block text-xs text-red-300">{error}</span>}

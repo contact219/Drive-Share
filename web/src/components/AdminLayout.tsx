@@ -3,9 +3,10 @@ import { NavLink, Outlet, useNavigate, Link } from "react-router-dom";
 import {
   LayoutDashboard, Users, Car, Route, ShieldCheck, CreditCard, FileText,
   LogOut, Menu, X, ChevronRight, Settings, ClipboardList, Search, MapPin, MessageSquare, Download,
-  AlertTriangle, BarChart3, Tag, UserCog, Loader2,
+  AlertTriangle, BarChart3, Tag, UserCog, Loader2, BadgeDollarSign, LifeBuoy,
 } from "lucide-react";
 import TwoStepSetup from "./admin/TwoStepSetup";
+import GuideTour from "./GuideTour";
 import { useInstallAction } from "./InstallApp";
 import { useAppManifest } from "../lib/install";
 import { useAuth } from "../lib/auth";
@@ -26,6 +27,7 @@ const NAV = [
     { to: "/admin/documents",     label: "Documents",     icon: FileText, badge: "pendingDocuments", area: "user-documents" },
     { to: "/admin/claims",        label: "Damage claims", icon: AlertTriangle, badge: "openClaims", area: "claims" },
     { to: "/admin/support",       label: "Support",       icon: MessageSquare, area: "support" },
+    { to: "/admin/sales",         label: "Car sales",     icon: BadgeDollarSign, badge: "newSaleLeads", area: "sales" },
   ]},
   { label: "Finance", items: [
     { to: "/admin/reports",     label: "Reports",     icon: BarChart3, area: "reports" },
@@ -75,7 +77,7 @@ function GlobalSearch() {
   }
 
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative" data-tour="admin-search">
       <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5">
         <Search className="h-4 w-4 text-slate-500" />
         <input
@@ -145,7 +147,7 @@ export default function AdminLayout() {
         </div>
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-3 py-4">
+      <nav className="flex-1 overflow-y-auto px-3 py-4" data-tour="admin-nav">
         {NAV.map((section) => ({ ...section, items: section.items.filter((i) => !(i as { area?: string }).area || !me || me.can[(i as { area: string }).area]) }))
           .filter((section) => section.items.length > 0 && !needsSetup)
           .map((section) => (
@@ -155,6 +157,7 @@ export default function AdminLayout() {
               <NavLink
                 key={item.to}
                 to={item.to}
+                data-tour={`nav-${item.to.split("/")[2] ?? "overview"}`}
                 end={(item as any).end}
                 onClick={onNav}
                 className={({ isActive }) =>
@@ -189,6 +192,10 @@ export default function AdminLayout() {
             <Download className="h-4 w-4" /> Install admin app
           </button>
         )}
+        <NavLink to="/admin/help" onClick={onNav} data-tour="admin-help"
+          className={({ isActive }) => `flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm ${isActive ? "text-brand-cyan" : "text-slate-400 hover:text-slate-200"}`}>
+          <LifeBuoy className="h-4 w-4" /> Help & guides
+        </NavLink>
         <Link to="/" className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-slate-400 hover:text-slate-200">
           <ChevronRight className="h-4 w-4" /> Back to site
         </Link>
@@ -245,7 +252,10 @@ export default function AdminLayout() {
             ) : needsSetup ? (
               <TwoStepSetup required onEnabled={() => { qc.invalidateQueries(); refetchMe(); }} />
             ) : (
-              <Outlet />
+              <>
+                <Outlet />
+                <GuideTour role="admin" ready={!!me} />
+              </>
             )}
           </div>
         </main>

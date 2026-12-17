@@ -36,6 +36,7 @@ import { loginResponse, registerSecurityRoutes } from "./security";
 import { notify, notifyAdmins } from "./notify";
 import { findUserByReferralCode, registerFeatureRoutes } from "./features";
 import { previewUserDelete, deleteUserWithRecords, PaidTripsError } from "./userDelete";
+import { registerSalesRoutes } from "./sales";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { registerAdminRoutes, storeDocumentFile, DOCUMENT_TYPES } from "./admin";
 import { audit, getSettings } from "./platform";
@@ -66,6 +67,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerSecurityRoutes(app);
   registerAdminRoutes(app);
   registerFeatureRoutes(app);
+  registerSalesRoutes(app);
 
   // ==================== PUBLIC ROUTES ====================
 

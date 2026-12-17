@@ -745,3 +745,83 @@ export const userCredits = pgTable("user_credits", {
   createdAt: timestamp("created_at").defaultNow(),
 });
 export type UserCredit = typeof userCredits.$inferSelect;
+
+// ── Car sales (cars bought at auction and resold by Rush) ─────────────────
+// Cost fields (auction price, fees, transport, reconditioning) are admin-only:
+// the public API never returns them.
+export const saleVehicles = pgTable("sale_vehicles", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  year: integer("year").notNull(),
+  make: text("make").notNull(),
+  model: text("model").notNull(),
+  trim: text("trim"),
+  vin: text("vin"),
+  mileage: integer("mileage"),
+  bodyType: text("body_type"),         // sedan | suv | truck | coupe | van | hatchback | convertible | wagon
+  fuelType: text("fuel_type"),
+  transmission: text("transmission"),
+  drivetrain: text("drivetrain"),      // fwd | rwd | awd | 4wd
+  exteriorColor: text("exterior_color"),
+  interiorColor: text("interior_color"),
+  titleStatus: text("title_status").notNull().default("clean"), // clean | rebuilt | salvage
+  description: text("description"),
+  conditionNotes: text("condition_notes"),
+  features: jsonb("features").$type<string[]>().default([]),
+  images: jsonb("images").$type<string[]>().default([]),
+  location: text("location"),
+  askingPrice: decimal("asking_price", { precision: 10, scale: 2 }).notNull(),
+  depositAmount: decimal("deposit_amount", { precision: 10, scale: 2 }).notNull().default("500"),
+  status: text("status").notNull().default("draft"), // draft | available | on_hold | sold | withdrawn
+  holdUntil: timestamp("hold_until"),
+  // Acquisition (admin only)
+  auctionHouse: text("auction_house"),
+  lotNumber: text("lot_number"),
+  purchaseDate: timestamp("purchase_date"),
+  purchasePrice: decimal("purchase_price", { precision: 10, scale: 2 }),
+  buyerFees: decimal("buyer_fees", { precision: 10, scale: 2 }),
+  transportCost: decimal("transport_cost", { precision: 10, scale: 2 }),
+  reconCosts: jsonb("recon_costs").$type<{ label: string; amount: number }[]>().default([]),
+  // Sale (admin only)
+  soldPrice: decimal("sold_price", { precision: 10, scale: 2 }),
+  soldAt: timestamp("sold_at"),
+  buyerName: text("buyer_name"),
+  buyerEmail: text("buyer_email"),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+export type SaleVehicle = typeof saleVehicles.$inferSelect;
+
+// Inquiries, test-drive requests and deposits from buyers.
+export const saleLeads = pgTable("sale_leads", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  saleVehicleId: varchar("sale_vehicle_id").notNull().references(() => saleVehicles.id, { onDelete: "cascade" }),
+  userId: varchar("user_id").references(() => users.id, { onDelete: "set null" }),
+  type: text("type").notNull(), // inquiry | test_drive | deposit
+  name: text("name").notNull(),
+  email: text("email").notNull(),
+  phone: text("phone"),
+  message: text("message"),
+  preferredDate: timestamp("preferred_date"),
+  status: text("status").notNull().default("new"), // new | contacted | scheduled | won | lost
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+export type SaleLead = typeof saleLeads.$inferSelect;
+
+// Refundable deposits that hold a car for a buyer.
+export const saleDeposits = pgTable("sale_deposits", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  saleVehicleId: varchar("sale_vehicle_id").notNull().references(() => saleVehicles.id),
+  leadId: varchar("lead_id").references(() => saleLeads.id, { onDelete: "set null" }),
+  userId: varchar("user_id").references(() => users.id, { onDelete: "set null" }),
+  amount: decimal("amount", { precision: 10, scale: 2 }).notNull(),
+  paypalOrderId: text("paypal_order_id"),
+  paypalCaptureId: text("paypal_capture_id"),
+  status: text("status").notNull().default("pending"), // pending | held | applied | refunded
+  refundedAt: timestamp("refunded_at"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+export type SaleDeposit = typeof saleDeposits.$inferSelect;
