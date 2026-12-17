@@ -202,7 +202,7 @@ const DEV_VEHICLES = [
     type: "van",
     pricePerHour: "1.88",
     pricePerDay: "15.00",
-    imageUrl: "https://images.unsplash.com/photo-1502877338535-766e1452684a?w=800",
+    imageUrl: "https://images.unsplash.com/photo-1623371857133-6d5552bbdc13?w=800&h=500&fit=crop&crop=focalpoint&fp-y=0.56",
     rating: "4.5",
     reviewCount: 0,
     seats: 5,
